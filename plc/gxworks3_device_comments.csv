@@ -1,0 +1,68 @@
+﻿Device Name,Comment
+X0,"ESTOP_OK 비상정지 상태(NC, ON=정상)"
+X1,START_PB 기동 PB
+X2,STOP_PB 정지 PB
+X3,RESET_PB 리셋 PB
+X4,AUTO_MODE 자동/수동 선택(ON=자동)
+X5,INFEED_SENSOR 공급 감지 센서
+X6,BOX_AT_STATION 포장박스 도착 센서(적재 위치)
+X7,REJECT_SENSOR 미픽 통과 감지(벨트 끝)
+X10,CRATE_FULL 적재함 만재 감지
+X11,UR_RUNNING UR 실행 중
+X12,UR_PROTECTIVE UR 보호정지
+X13,AIR_OK 에어압 스위치(ON=정상)
+X14,DOOR_OK 안전펜스·도어 인터락(ON=닫힘)
+X15,UR_DONE UR 적재 완료 신호
+X16,CRATE_PRESENT 적재함 정위치 감지
+X17,BOX_AT_UR UR 픽 위치 박스 감지
+Y0,CONV_RUN 공급 컨베이어 RUN
+Y1,BOX_CONV_RUN 박스 컨베이어 RUN
+Y2,VACUUM_ON 델타 진공 ON
+Y3,VACUUM_BLOW 델타 진공 파괴(blow-off)
+Y4,UR_START UR 시작 신호
+Y5,SHIP_DRIVE 출고 구동
+Y6,LAMP_GREEN 스택라이트 녹
+Y7,LAMP_YELLOW 스택라이트 황
+Y10,LAMP_RED 스택라이트 적
+Y11,BUZZER 부저
+Y12,CAM_LIGHT 카메라 조명
+M0,AUTO_RUNNING 자동운전 중
+M1,PAUSED 일시정지
+M2,FAULT 이상
+M10,UR_LOAD_REQ UR 적재 요청
+M11,UR_LOAD_DONE UR 적재 완료(1스캔 펄스)
+M20,SHIP_REQ 출고 요청
+M30,DELTA_VAC_REQ 델타 → PLC 진공 요청
+M31,DELTA_BLOW_REQ 델타 → PLC 진공 파괴 요청
+M32,DELTA_PLACE_DONE 델타 박스 배치 완료(펄스)
+M33,DELTA_PERMIT PLC → 델타 픽 허가
+M100,CMD_START 상위(웹) 기동 요청(펄스)
+M101,CMD_STOP 상위(웹) 정지 요청(펄스)
+M102,CMD_PAUSE 상위(웹) 일시정지 요청(펄스)
+M103,CMD_RESET 상위(웹) 리셋 요청(펄스)
+M104,CMD_RESUME 상위(웹) 재개 요청(펄스)
+D100,"LINE_STATE 라인 상태 코드(0 IDLE,1 READY,2 RUNNING,3 PAUSED,9 ERROR)"
+D101,"ERROR_CODE 에러 코드(1 비상정지,2 도어,3 에어압,4 UR 보호정지,5 UR 시간초과)"
+D110,CNT_INFEED 투입 카운트
+D111,CNT_GOOD 양품 카운트
+D112,CNT_DEFECT 불량 카운트
+D113,BOX_COUNT 박스 내 수량(0~4)
+D114,CRATE_COUNT 적재함 박스 수
+D115,CRATE_TARGET 적재함 목표(CRATE_CAPACITY)
+D116,"BOX_STEP 박스 시퀀스 스텝(0 대기,1 적재,2 이송)"
+D117,"UR_STEP UR 핸드셰이크 스텝(0 대기,1 요청,2 실행,3 완료확인)"
+D118,"SHIP_STEP 출고 스텝(0 대기,1 출고중)"
+D119,CRATES_SHIPPED 출고 완료 적재함 수
+D120,"PDM_LEVEL 예지보전 단계(0 정상,1 주의,2 위험) — AI 권고"
+D121,BOX_CAPACITY 박스당 공작물 수
+D130,"ENCODER 컨베이어 엔코더 누적 카운트(고속카운터 현재값, 32비트)"
+D132,CONV_SPEED 컨베이어 속도
+D200,PICK_QUEUE_LEN 비전 픽 큐 길이
+D201,"PICK_QUEUE 비전 픽 큐(항목당 6워드: x[0.1mm], y[0.1mm], θ[0.1°], 타입, 엔코더 "
+D300,S_CONV_VIB 컨베이어 진동 RMS
+D301,S_CONV_CURRENT 컨베이어 모터 전류
+D302,S_CONV_TEMP 컨베이어 모터 온도
+D303,S_DELTA_CURRENT 델타 모터 전류
+D304,S_DELTA_TEMP 델타 모터 온도
+D305,S_VACUUM 진공압(음수)
+D306,S_AIR_PRESSURE 공급 에어압

@@ -1,0 +1,51 @@
+# box_loading_example.script — URScript 참고 예시 (실제 UR3 미검증)
+# 실제 프로그램은 팬던트에서 웨이포인트를 티칭해 box_loading.urp 로 만듭니다.
+# 아래 좌표는 자리표시자이며 그대로 실행하지 마십시오.
+
+def box_loading():
+  set_standard_digital_out(0, False)   # UR_RUNNING
+  set_standard_digital_out(1, False)   # UR_DONE
+  global layer = 0
+  global CAPACITY = 5                   # CRATE_CAPACITY (line.yaml)
+  global BOX_H = 0.04
+
+  # 팬던트 티칭 값으로 교체할 자리표시자
+  wp_home        = p[0.000, -0.300, 0.300, 0, 3.1416, 0]
+  wp_above_pick  = p[-0.150, -0.260, 0.320, 0, 3.1416, 0]
+  wp_pick        = p[-0.150, -0.260, 0.130, 0, 3.1416, 0]
+  wp_above_place = p[0.250, 0.050, 0.320, 0, 3.1416, 0]
+  place_floor_z  = 0.010
+
+  while True:
+    while not get_standard_digital_in(0):   # UR_START 대기
+      sync()
+    end
+    set_standard_digital_out(0, True)
+
+    movej(get_inverse_kin(wp_above_pick), a=1.0, v=0.8)
+    movel(wp_pick, a=0.5, v=0.1)
+    set_tool_digital_out(0, True)            # 흡착 ON
+    sleep(0.3)
+    movel(wp_above_pick, a=0.5, v=0.2)
+
+    movej(get_inverse_kin(wp_above_place), a=1.0, v=0.8)
+    wp_place = pose_add(wp_above_place, p[0, 0, 0, 0, 0, 0])
+    wp_place[2] = place_floor_z + (layer + 1) * BOX_H
+    movel(wp_place, a=0.5, v=0.1)
+    set_tool_digital_out(0, False)           # 흡착 OFF
+    sleep(0.3)
+    movel(wp_above_place, a=0.5, v=0.2)
+    layer = layer + 1
+    if layer >= CAPACITY:
+      layer = 0                              # 출고 후 빈 적재함 가정
+    end
+
+    movej(get_inverse_kin(wp_home), a=1.0, v=0.8)
+    set_standard_digital_out(1, True)        # UR_DONE
+    set_standard_digital_out(0, False)
+    while get_standard_digital_in(0):        # PLC 가 UR_START 를 내릴 때까지
+      sync()
+    end
+    set_standard_digital_out(1, False)
+  end
+end

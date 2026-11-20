@@ -1,6 +1,7 @@
 """FastAPI 공용 의존성·헬퍼 (세션, 요청자, 상대 서비스 클라이언트, 감사 로그, 헬스체크)."""
 
 from typing import Annotated, Any
+from urllib.parse import unquote
 from uuid import uuid4
 
 import httpx
@@ -14,9 +15,14 @@ from factory_common.models import AuditLog
 from factory_common.settings import get_settings
 
 
+def decode_actor(raw: str | None) -> str:
+    """X-Actor 헤더 값(웹은 한글 이름을 URL 인코딩해 보냄)을 디코딩합니다. 없으면 빈 문자열."""
+    return unquote(raw or "").strip()[:80]
+
+
 def get_actor(x_actor: Annotated[str | None, Header()] = None) -> str:
     """요청자 식별. 인증 방식(12장 9번)이 확정되기 전까지 X-Actor 헤더를 사용합니다."""
-    return x_actor or "anonymous"
+    return decode_actor(x_actor) or "anonymous"
 
 
 def get_peer(request: Request) -> httpx.Client:

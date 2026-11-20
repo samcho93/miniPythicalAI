@@ -1,12 +1,100 @@
-# 라인 설정 (단위: 미터, 초). 좌표계는 config/calibration/ 과 동일하게 유지합니다.
-# "미확정" 표시 항목은 CLAUDE.md 12장 결정 후 갱신합니다.
+# 라인 설정 — 단위: 미터·초·라디안(각도 표기 시 별도 명시). 좌표계는 config/calibration/ 과 동일.
+# 월드 좌표: 원점 = 컨베이어 입구 중심의 테이블 면, +X = 이송 방향, +Y = 박스/UR 쪽, +Z = 위.
+#
+# [가정값] 표시는 CLAUDE.md 12장 결정 전의 임시 기본값입니다(시뮬레이터 기준).
 line_id: line1
 
-BOX_CAPACITY: 4        # 포장박스당 공작물 수
-CRATE_CAPACITY: 5      # 적재함당 박스 수 — 미확정(12장 8번), 기본값
+BOX_CAPACITY: 4          # 포장박스당 공작물 수
+CRATE_CAPACITY: 5        # 적재함당 박스 수            [가정값] 12장 8번
+tick_hz: 20              # 시뮬레이터·게이트웨이 주기
+ideal_cycle_s: 1.75      # 공작물 1개 이상적 사이클(OEE 성능 기준) [가정값]
 
-# 아래는 3단계(시뮬레이터)·3b단계(3D)에서 채웁니다.
-# conveyor: { speed_mps: 미확정, length_m: 미확정, encoder_ppr: 미확정 }
-# box_slots: []        # 박스 내 배치 슬롯 4개 좌표
-# layout: {}           # 월드 원점·장비 배치
-# models: {}           # public/models/ 의 GLB·URDF 경로
+conveyor:                # [가정값] 12장 6번
+  equipment_code: CONV-01
+  x_start: 0.0
+  x_end: 1.2
+  y_center: 0.0
+  width: 0.20
+  belt_z: 0.12           # 벨트 윗면 높이
+  speed_mps: 0.08
+  encoder_counts_per_m: 10000
+
+workpiece:               # [가정값] 12장 7번 (단일 품종, 밝은 색 직사각형)
+  length: 0.06
+  width: 0.03
+  height: 0.015
+  feed_pitch_m: 0.14     # 공급 간격(벨트 이동 거리 기준)
+  feed_jitter: 0.3       # 간격 무작위 비율(±)
+  y_spread: 0.055        # 벨트 중심 기준 좌우 무작위 범위(±)
+
+camera_a:                # 공작물 검출 [가정값] 12장 4번
+  equipment_code: CAM-A
+  position: [0.25, 0.0, 0.60]
+  fov_x: [0.10, 0.40]
+  fov_y: [-0.10, 0.10]
+  image_size: [480, 320]         # 픽셀 (가로, 세로)
+  period_s: 0.2
+  calibration: config/calibration/camera_a.yaml
+
+camera_b:                # 예지보전 비전 (벨트 사행 / 흡착 패드) [가정값]
+  equipment_code: CAM-B
+  position: [0.95, -0.28, 0.40]
+  image_size: [320, 240]
+  period_s: 10.0
+
+delta:                   # [가정값] 12장 2번
+  equipment_code: DELTA-01
+  base: [0.75, 0.0, 0.55]        # 고정 플레이트 중심
+  home: [0.75, 0.0, 0.27]        # 엔드이펙터 대기 위치
+  pick_window_x: [0.62, 0.88]    # 트래킹 픽 가능 구간
+  geometry: { base_radius: 0.10, effector_radius: 0.03, upper_arm: 0.16, forearm: 0.40 }
+  timing: { move_to_pick_s: 0.30, grip_s: 0.10, move_to_place_s: 0.35, release_s: 0.10, return_s: 0.25 }
+  pick_tolerance_m: 0.008
+
+box:
+  size: [0.16, 0.09, 0.04]       # 가로(X) × 세로(Y) × 높이
+  stand_z: 0.09                  # 박스 바닥 높이
+  infeed_pos: [0.45, 0.19]       # 빈 박스 대기 위치
+  station_pos: [0.75, 0.19]      # 델타 적재 위치
+  ur_pick_pos: [1.05, 0.19]      # UR 픽 위치
+  move_time_s: 1.5               # 구간 이동 시간
+  # 박스 내 슬롯 4개(나란히 정렬). station_pos 기준 상대 (dx, dy), 공작물 각도 90°(긴 변이 Y 방향)
+  slots: [[-0.0555, 0.0], [-0.0185, 0.0], [0.0185, 0.0], [0.0555, 0.0]]
+  slot_theta_deg: 90
+
+ur:                      # UR3 (CB3 DH 파라미터)
+  equipment_code: UR3-01
+  base: [1.20, 0.45, 0.0]
+  base_yaw_deg: 0
+  tool_length: 0.05              # 흡착 그리퍼 길이
+  dh: { d1: 0.1519, a2: -0.24365, a3: -0.21325, d4: 0.11235, d5: 0.08535, d6: 0.0819 }
+  cycle: { approach_s: 1.0, grip_s: 0.3, transfer_s: 1.4, release_s: 0.3, return_s: 1.0 }
+  program_name: box_loading.urp
+
+crate:
+  size: [0.20, 0.13, 0.24]
+  pos: [1.45, 0.50]              # 적재 위치 (바닥 z = 0)
+  floor_z: 0.01
+  ship_to: [1.95, 0.50]          # 출고 방향 끝점
+  ship_time_s: 3.0
+
+sensors:                 # [가정값] 12장 5번
+  vibration: { sample_rate_hz: 2000, window_s: 1.0, period_s: 2.0 }
+  state_period_s: 1.0
+  air_pressure_min_mpa: 0.45
+
+pdm:
+  feature_window_s: 5.0
+  warn_consecutive: 3            # 임계 초과가 연속 n회면 주의
+  critical_consecutive: 12       # 연속 n회면 위험
+
+reporting:
+  auto_start_work_order: true    # RUNNING 작업오더가 없으면 가장 오래된 대기 오더를 시작
+  auto_ship: true                # 적재함 출고 시 ERP 출고까지 자동 확정
+
+models:                  # public/models/ 의 파일만 교체하면 되도록 경로를 여기서 지정. null = 프리미티브 사용
+  ur3: null
+  delta: null
+  conveyor: null
+  box: null
+  crate: null

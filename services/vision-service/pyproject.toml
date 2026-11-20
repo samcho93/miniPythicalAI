@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "factory-vision"
+version = "0.1.0"
+description = "비전 서비스 (피킹 검출, 보정, 컨베이어 트래킹, 예지보전 비전)"
+requires-python = ">=3.11"
+dependencies = ["factory-common", "numpy>=1.26", "opencv-python-headless>=4.9"]
+
+[tool.setuptools.packages.find]
+include = ["factory_vision*"]

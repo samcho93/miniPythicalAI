@@ -1,0 +1,146 @@
+"""시뮬레이터 어댑터: FactorySim 을 실제 장비와 같은 인터페이스로 감쌉니다."""
+
+import numpy as np
+from numpy.typing import NDArray
+
+from factory_common.lineconfig import PlcMap
+from factory_edge.adapters.base import DeltaStatus, Frame, Image, SensorSample, UrStatus
+from factory_sim.camera import render_belt, render_camera_a, render_pad
+from factory_sim.plc import SimPlc
+from factory_sim.world import FactorySim
+
+
+def read_all_tags(plc_map: PlcMap, plc: SimPlc) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for name, tag in plc_map.tags.items():
+        if tag.type == "dword":
+            lo, hi = plc.read_device("D", tag.address, 2)
+            out[name] = (lo & 0xFFFF) | ((hi & 0xFFFF) << 16)
+        elif tag.type != "block":
+            out[name] = plc.get(name)
+    return out
+
+
+class SimPlcAdapter:
+    def __init__(self, sim: FactorySim, plc_map: PlcMap) -> None:
+        self.plc, self.map = sim.plc, plc_map
+
+    def read_all(self) -> dict[str, int]:
+        return read_all_tags(self.map, self.plc)
+
+    def write(self, tag: str, value: int | bool) -> None:
+        self.plc.set(tag, value)
+
+    def write_block(self, tag: str, values: list[int]) -> None:
+        t = self.map[tag]
+        self.plc.write_device(t.kind, t.address, values[: t.length])
+
+    def close(self) -> None:
+        pass
+
+
+class SimDeltaAdapter:
+    def __init__(self, sim: FactorySim) -> None:
+        self.sim = sim
+
+    def pick(self, x: float, y: float, theta: float, t: float) -> bool:
+        return self.sim.delta.pick(x, y, theta, t)
+
+    def place(self, slot_index: int) -> bool:
+        return self.sim.delta.place(slot_index)
+
+    def home(self) -> None:
+        self.sim.delta.home()
+
+    def get_state(self) -> DeltaStatus:
+        d = self.sim.delta
+        x, y, z = (float(v) for v in d.motion.pos)
+        return DeltaStatus(
+            state=d.state, x=x, y=y, z=z, vacuum_on=self.sim.plc.on("VACUUM_ON"),
+            holding=d.holding is not None, holding_theta_deg=d.holding_theta,
+            picks_ok=d.picks_ok, picks_failed=d.picks_failed, places_done=d.places_done,
+        )
+
+
+class SimUrAdapter:
+    def __init__(self, sim: FactorySim) -> None:
+        self.sim = sim
+
+    def get_state(self) -> UrStatus:
+        ur, io = self.sim.ur, self.sim.io
+        if not io["estop"]:
+            safety = "EMERGENCY_STOP"
+        elif io["ur_protective"] or not io["door"]:
+            safety = "PROTECTIVE_STOP"
+        else:
+            safety = "NORMAL"
+        temps = [round(30.0 + 2.5 * c, 1) for c in ur.joint_currents()]
+        return UrStatus(
+            joints=[round(float(q), 5) for q in ur.motion.pos],
+            program_state=ur.program_state,
+            program_name=str(self.sim.cfg["ur"]["program_name"]),
+            safety=safety, busy=ur.busy, holding_box=ur.holding_box,
+            joint_currents=ur.joint_currents(), joint_temps=temps,
+        )
+
+    def dashboard(self, command: str) -> str:
+        ur = self.sim.ur
+        verb = command.strip().split()[0].lower() if command.strip() else ""
+        if verb == "play":
+            ur.program_state = "PLAYING"
+        elif verb == "pause":
+            ur.program_state = "PAUSED"
+        elif verb == "stop":
+            ur.program_state = "STOPPED"
+        elif verb != "load":
+            return f"unknown command: {command}"
+        return f"ok: {verb}"
+
+
+class SimSensorAdapter:
+    def __init__(self, sim: FactorySim) -> None:
+        self.sim = sim
+
+    def read(self) -> list[SensorSample]:
+        s = self.sim.sensors
+        return [
+            SensorSample("CONV-01", "vib_rms", round(s.vib_rms, 4), "g"),
+            SensorSample("CONV-01", "current", round(s.conv_current, 3), "A"),
+            SensorSample("CONV-01", "temp", round(s.conv_temp, 2), "°C"),
+            SensorSample("DELTA-01", "current", round(s.delta_current, 3), "A"),
+            SensorSample("DELTA-01", "temp", round(s.delta_temp, 2), "°C"),
+            SensorSample("DELTA-01", "vacuum", round(s.vacuum_hold, 2), "kPa"),
+            SensorSample("DELTA-01", "pick_fail_rate", round(s.pick_fail_rate, 1), "%"),
+            SensorSample("AIR-01", "pressure", round(s.air_pressure, 4), "MPa"),
+        ]
+
+    def vibration_window(self) -> tuple[str, int, NDArray[np.float32]]:
+        sim = self.sim
+        wave = sim.sensors.vibration_window(sim.belt_v > 0, sim.severities())
+        return "CONV-01", sim.sensors.fs, wave
+
+
+class SimCameraA:
+    def __init__(self, sim: FactorySim) -> None:
+        self.sim = sim
+
+    def grab(self) -> Frame:
+        sim = self.sim
+        pieces = [(p.x, p.y, p.theta) for p in sim.pieces]
+        image = render_camera_a(
+            sim.cfg["camera_a"], sim.cfg["workpiece"], pieces, sim.plc.on("CAM_LIGHT"), sim.rng
+        )
+        return Frame(image=image, encoder=sim.encoder)
+
+
+class SimCameraB:
+    def __init__(self, sim: FactorySim) -> None:
+        self.sim = sim
+        w, h = sim.cfg["camera_b"]["image_size"]
+        self.size = (int(w), int(h))
+
+    def grab_belt(self) -> Image:
+        return render_belt(self.size, self.sim.sensors.belt_offset_mm, self.sim.rng)
+
+    def grab_pad(self) -> Image:
+        return render_pad(self.size, self.sim.sensors.pad_contamination, self.sim.rng)

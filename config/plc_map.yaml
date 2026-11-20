@@ -1,0 +1,86 @@
+# PLC 디바이스 맵 — 단일 진실 원천 (불변 원칙 6)
+# 코드에서는 주소가 아니라 태그 이름만 사용합니다. plc/ 의 I/O 목록·라벨 CSV 는 이 파일에서 생성합니다
+# (python plc/tools/gen_from_map.py).
+#
+# [미확정] CLAUDE.md 12장 1번(기종)·3번(UR 핸드셰이크) 결정 전의 초안입니다.
+#  - X/Y 번호는 16진 표기(Q/L/iQ-R 기준). iQ-F 는 8진이므로 기종 확정 시 xy_radix 와 주소를 조정합니다.
+#  - "ext: true" 는 CLAUDE.md 4.5 초안에 없던 추가 디바이스입니다.
+plc:
+  series: UNDECIDED          # iQ-R / iQ-F / Q / L
+  protocol: MC-3E-binary
+  xy_radix: 16
+  host: 192.168.3.39         # GX Works3 기본 예시 주소(실제 값은 .env 의 PLC_HOST 가 우선)
+  port: 5007
+
+tags:
+  # ---- 입력 X --------------------------------------------------------------
+  ESTOP_OK:        {device: X0,  type: bit, comment: "비상정지 상태(NC, ON=정상)"}
+  START_PB:        {device: X1,  type: bit, comment: "기동 PB"}
+  STOP_PB:         {device: X2,  type: bit, comment: "정지 PB"}
+  RESET_PB:        {device: X3,  type: bit, comment: "리셋 PB"}
+  AUTO_MODE:       {device: X4,  type: bit, comment: "자동/수동 선택(ON=자동)"}
+  INFEED_SENSOR:   {device: X5,  type: bit, comment: "공급 감지 센서"}
+  BOX_AT_STATION:  {device: X6,  type: bit, comment: "포장박스 도착 센서(적재 위치)"}
+  REJECT_SENSOR:   {device: X7,  type: bit, comment: "미픽 통과 감지(벨트 끝)", ext: true}
+  CRATE_FULL:      {device: X10, type: bit, comment: "적재함 만재 감지"}
+  UR_RUNNING:      {device: X11, type: bit, comment: "UR 실행 중"}
+  UR_PROTECTIVE:   {device: X12, type: bit, comment: "UR 보호정지"}
+  AIR_OK:          {device: X13, type: bit, comment: "에어압 스위치(ON=정상)"}
+  DOOR_OK:         {device: X14, type: bit, comment: "안전펜스·도어 인터락(ON=닫힘)"}
+  UR_DONE:         {device: X15, type: bit, comment: "UR 적재 완료 신호", ext: true}
+  CRATE_PRESENT:   {device: X16, type: bit, comment: "적재함 정위치 감지", ext: true}
+  BOX_AT_UR:       {device: X17, type: bit, comment: "UR 픽 위치 박스 감지", ext: true}
+  # ---- 출력 Y --------------------------------------------------------------
+  CONV_RUN:        {device: Y0,  type: bit, comment: "공급 컨베이어 RUN"}
+  BOX_CONV_RUN:    {device: Y1,  type: bit, comment: "박스 컨베이어 RUN"}
+  VACUUM_ON:       {device: Y2,  type: bit, comment: "델타 진공 ON"}
+  VACUUM_BLOW:     {device: Y3,  type: bit, comment: "델타 진공 파괴(blow-off)"}
+  UR_START:        {device: Y4,  type: bit, comment: "UR 시작 신호"}
+  SHIP_DRIVE:      {device: Y5,  type: bit, comment: "출고 구동"}
+  LAMP_GREEN:      {device: Y6,  type: bit, comment: "스택라이트 녹"}
+  LAMP_YELLOW:     {device: Y7,  type: bit, comment: "스택라이트 황"}
+  LAMP_RED:        {device: Y10, type: bit, comment: "스택라이트 적"}
+  BUZZER:          {device: Y11, type: bit, comment: "부저"}
+  CAM_LIGHT:       {device: Y12, type: bit, comment: "카메라 조명"}
+  # ---- 내부 릴레이 M ---------------------------------------------------------
+  AUTO_RUNNING:    {device: M0,   type: bit, comment: "자동운전 중"}
+  PAUSED:          {device: M1,   type: bit, comment: "일시정지"}
+  FAULT:           {device: M2,   type: bit, comment: "이상"}
+  UR_LOAD_REQ:     {device: M10,  type: bit, comment: "UR 적재 요청"}
+  UR_LOAD_DONE:    {device: M11,  type: bit, comment: "UR 적재 완료(1스캔 펄스)"}
+  SHIP_REQ:        {device: M20,  type: bit, comment: "출고 요청"}
+  DELTA_VAC_REQ:   {device: M30,  type: bit, comment: "델타 → PLC 진공 요청", ext: true}
+  DELTA_BLOW_REQ:  {device: M31,  type: bit, comment: "델타 → PLC 진공 파괴 요청", ext: true}
+  DELTA_PLACE_DONE: {device: M32, type: bit, comment: "델타 박스 배치 완료(펄스)", ext: true}
+  DELTA_PERMIT:    {device: M33,  type: bit, comment: "PLC → 델타 픽 허가", ext: true}
+  CMD_START:       {device: M100, type: bit, comment: "상위(웹) 기동 요청(펄스)", ext: true}
+  CMD_STOP:        {device: M101, type: bit, comment: "상위(웹) 정지 요청(펄스)", ext: true}
+  CMD_PAUSE:       {device: M102, type: bit, comment: "상위(웹) 일시정지 요청(펄스)", ext: true}
+  CMD_RESET:       {device: M103, type: bit, comment: "상위(웹) 리셋 요청(펄스)", ext: true}
+  CMD_RESUME:      {device: M104, type: bit, comment: "상위(웹) 재개 요청(펄스)", ext: true}
+  # ---- 데이터 레지스터 D -------------------------------------------------------
+  LINE_STATE:      {device: D100, type: word, comment: "라인 상태 코드(0 IDLE,1 READY,2 RUNNING,3 PAUSED,9 ERROR)"}
+  ERROR_CODE:      {device: D101, type: word, comment: "에러 코드(1 비상정지,2 도어,3 에어압,4 UR 보호정지,5 UR 시간초과)"}
+  CNT_INFEED:      {device: D110, type: word, comment: "투입 카운트"}
+  CNT_GOOD:        {device: D111, type: word, comment: "양품 카운트"}
+  CNT_DEFECT:      {device: D112, type: word, comment: "불량 카운트"}
+  BOX_COUNT:       {device: D113, type: word, comment: "박스 내 수량(0~4)"}
+  CRATE_COUNT:     {device: D114, type: word, comment: "적재함 박스 수"}
+  CRATE_TARGET:    {device: D115, type: word, comment: "적재함 목표(CRATE_CAPACITY)"}
+  BOX_STEP:        {device: D116, type: word, comment: "박스 시퀀스 스텝(0 대기,1 적재,2 이송)", ext: true}
+  UR_STEP:         {device: D117, type: word, comment: "UR 핸드셰이크 스텝(0 대기,1 요청,2 실행,3 완료확인)", ext: true}
+  SHIP_STEP:       {device: D118, type: word, comment: "출고 스텝(0 대기,1 출고중)", ext: true}
+  CRATES_SHIPPED:  {device: D119, type: word, comment: "출고 완료 적재함 수", ext: true}
+  PDM_LEVEL:       {device: D120, type: word, comment: "예지보전 단계(0 정상,1 주의,2 위험) — AI 권고", ext: true}
+  BOX_CAPACITY:    {device: D121, type: word, comment: "박스당 공작물 수", ext: true}
+  ENCODER:         {device: D130, type: dword, comment: "컨베이어 엔코더 누적 카운트(고속카운터 현재값, 32비트)", ext: true}
+  CONV_SPEED:      {device: D132, type: word, scale: 0.001, unit: m/s, comment: "컨베이어 속도", ext: true}
+  PICK_QUEUE_LEN:  {device: D200, type: word, comment: "비전 픽 큐 길이"}
+  PICK_QUEUE:      {device: D201, type: block, length: 96, comment: "비전 픽 큐(항목당 6워드: x[0.1mm], y[0.1mm], θ[0.1°], 타입, 엔코더 하위, 엔코더 상위)"}
+  S_CONV_VIB:      {device: D300, type: word, scale: 0.001, unit: g,   comment: "컨베이어 진동 RMS"}
+  S_CONV_CURRENT:  {device: D301, type: word, scale: 0.01,  unit: A,   comment: "컨베이어 모터 전류"}
+  S_CONV_TEMP:     {device: D302, type: word, scale: 0.1,   unit: "°C", comment: "컨베이어 모터 온도"}
+  S_DELTA_CURRENT: {device: D303, type: word, scale: 0.01,  unit: A,   comment: "델타 모터 전류"}
+  S_DELTA_TEMP:    {device: D304, type: word, scale: 0.1,   unit: "°C", comment: "델타 모터 온도"}
+  S_VACUUM:        {device: D305, type: word, scale: 0.1,   unit: kPa, comment: "진공압(음수)"}
+  S_AIR_PRESSURE:  {device: D306, type: word, scale: 0.001, unit: MPa, comment: "공급 에어압"}

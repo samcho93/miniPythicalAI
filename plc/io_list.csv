@@ -1,0 +1,68 @@
+﻿label,device,kind,direction,type,length,scale,unit,comment,draft_extension
+ESTOP_OK,X0,X,입력,bit,1,,,"비상정지 상태(NC, ON=정상)",
+START_PB,X1,X,입력,bit,1,,,기동 PB,
+STOP_PB,X2,X,입력,bit,1,,,정지 PB,
+RESET_PB,X3,X,입력,bit,1,,,리셋 PB,
+AUTO_MODE,X4,X,입력,bit,1,,,자동/수동 선택(ON=자동),
+INFEED_SENSOR,X5,X,입력,bit,1,,,공급 감지 센서,
+BOX_AT_STATION,X6,X,입력,bit,1,,,포장박스 도착 센서(적재 위치),
+REJECT_SENSOR,X7,X,입력,bit,1,,,미픽 통과 감지(벨트 끝),Y
+CRATE_FULL,X10,X,입력,bit,1,,,적재함 만재 감지,
+UR_RUNNING,X11,X,입력,bit,1,,,UR 실행 중,
+UR_PROTECTIVE,X12,X,입력,bit,1,,,UR 보호정지,
+AIR_OK,X13,X,입력,bit,1,,,에어압 스위치(ON=정상),
+DOOR_OK,X14,X,입력,bit,1,,,안전펜스·도어 인터락(ON=닫힘),
+UR_DONE,X15,X,입력,bit,1,,,UR 적재 완료 신호,Y
+CRATE_PRESENT,X16,X,입력,bit,1,,,적재함 정위치 감지,Y
+BOX_AT_UR,X17,X,입력,bit,1,,,UR 픽 위치 박스 감지,Y
+CONV_RUN,Y0,Y,출력,bit,1,,,공급 컨베이어 RUN,
+BOX_CONV_RUN,Y1,Y,출력,bit,1,,,박스 컨베이어 RUN,
+VACUUM_ON,Y2,Y,출력,bit,1,,,델타 진공 ON,
+VACUUM_BLOW,Y3,Y,출력,bit,1,,,델타 진공 파괴(blow-off),
+UR_START,Y4,Y,출력,bit,1,,,UR 시작 신호,
+SHIP_DRIVE,Y5,Y,출력,bit,1,,,출고 구동,
+LAMP_GREEN,Y6,Y,출력,bit,1,,,스택라이트 녹,
+LAMP_YELLOW,Y7,Y,출력,bit,1,,,스택라이트 황,
+LAMP_RED,Y10,Y,출력,bit,1,,,스택라이트 적,
+BUZZER,Y11,Y,출력,bit,1,,,부저,
+CAM_LIGHT,Y12,Y,출력,bit,1,,,카메라 조명,
+AUTO_RUNNING,M0,M,내부,bit,1,,,자동운전 중,
+PAUSED,M1,M,내부,bit,1,,,일시정지,
+FAULT,M2,M,내부,bit,1,,,이상,
+UR_LOAD_REQ,M10,M,내부,bit,1,,,UR 적재 요청,
+UR_LOAD_DONE,M11,M,내부,bit,1,,,UR 적재 완료(1스캔 펄스),
+SHIP_REQ,M20,M,내부,bit,1,,,출고 요청,
+DELTA_VAC_REQ,M30,M,내부,bit,1,,,델타 → PLC 진공 요청,Y
+DELTA_BLOW_REQ,M31,M,내부,bit,1,,,델타 → PLC 진공 파괴 요청,Y
+DELTA_PLACE_DONE,M32,M,내부,bit,1,,,델타 박스 배치 완료(펄스),Y
+DELTA_PERMIT,M33,M,내부,bit,1,,,PLC → 델타 픽 허가,Y
+CMD_START,M100,M,내부,bit,1,,,상위(웹) 기동 요청(펄스),Y
+CMD_STOP,M101,M,내부,bit,1,,,상위(웹) 정지 요청(펄스),Y
+CMD_PAUSE,M102,M,내부,bit,1,,,상위(웹) 일시정지 요청(펄스),Y
+CMD_RESET,M103,M,내부,bit,1,,,상위(웹) 리셋 요청(펄스),Y
+CMD_RESUME,M104,M,내부,bit,1,,,상위(웹) 재개 요청(펄스),Y
+LINE_STATE,D100,D,데이터,word,1,,,"라인 상태 코드(0 IDLE,1 READY,2 RUNNING,3 PAUSED,9 ERROR)",
+ERROR_CODE,D101,D,데이터,word,1,,,"에러 코드(1 비상정지,2 도어,3 에어압,4 UR 보호정지,5 UR 시간초과)",
+CNT_INFEED,D110,D,데이터,word,1,,,투입 카운트,
+CNT_GOOD,D111,D,데이터,word,1,,,양품 카운트,
+CNT_DEFECT,D112,D,데이터,word,1,,,불량 카운트,
+BOX_COUNT,D113,D,데이터,word,1,,,박스 내 수량(0~4),
+CRATE_COUNT,D114,D,데이터,word,1,,,적재함 박스 수,
+CRATE_TARGET,D115,D,데이터,word,1,,,적재함 목표(CRATE_CAPACITY),
+BOX_STEP,D116,D,데이터,word,1,,,"박스 시퀀스 스텝(0 대기,1 적재,2 이송)",Y
+UR_STEP,D117,D,데이터,word,1,,,"UR 핸드셰이크 스텝(0 대기,1 요청,2 실행,3 완료확인)",Y
+SHIP_STEP,D118,D,데이터,word,1,,,"출고 스텝(0 대기,1 출고중)",Y
+CRATES_SHIPPED,D119,D,데이터,word,1,,,출고 완료 적재함 수,Y
+PDM_LEVEL,D120,D,데이터,word,1,,,"예지보전 단계(0 정상,1 주의,2 위험) — AI 권고",Y
+BOX_CAPACITY,D121,D,데이터,word,1,,,박스당 공작물 수,Y
+ENCODER,D130,D,데이터,dword,1,,,"컨베이어 엔코더 누적 카운트(고속카운터 현재값, 32비트)",Y
+CONV_SPEED,D132,D,데이터,word,1,0.001,m/s,컨베이어 속도,Y
+PICK_QUEUE_LEN,D200,D,데이터,word,1,,,비전 픽 큐 길이,
+PICK_QUEUE,D201,D,데이터,block,96,,,"비전 픽 큐(항목당 6워드: x[0.1mm], y[0.1mm], θ[0.1°], 타입, 엔코더 하위, 엔코더 상위)",
+S_CONV_VIB,D300,D,데이터,word,1,0.001,g,컨베이어 진동 RMS,
+S_CONV_CURRENT,D301,D,데이터,word,1,0.01,A,컨베이어 모터 전류,
+S_CONV_TEMP,D302,D,데이터,word,1,0.1,°C,컨베이어 모터 온도,
+S_DELTA_CURRENT,D303,D,데이터,word,1,0.01,A,델타 모터 전류,
+S_DELTA_TEMP,D304,D,데이터,word,1,0.1,°C,델타 모터 온도,
+S_VACUUM,D305,D,데이터,word,1,0.1,kPa,진공압(음수),
+S_AIR_PRESSURE,D306,D,데이터,word,1,0.001,MPa,공급 에어압,

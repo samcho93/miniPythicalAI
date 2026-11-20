@@ -1,0 +1,9 @@
+# 카메라 A 보정: 픽셀(u, v) → 컨베이어/월드 좌표(x, y) [m] 호모그래피.
+# 현재 값은 시뮬레이터 카메라(수직 하향, 1600 px/m, 시야 x 0.10~0.40 / y -0.10~0.10)용입니다.
+# 실제 카메라는 docs/calibration.md 절차로 다시 만듭니다:
+#   python -m factory_vision.calibration config/calibration/camera_a.yaml --pair u,v,x,y ...
+note: 시뮬레이터 기본값 (실장비 미보정)
+homography:
+  - [0.000625, 0.0, 0.10]
+  - [0.0, 0.000625, -0.10]
+  - [0.0, 0.0, 1.0]

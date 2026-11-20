@@ -1,0 +1,68 @@
+﻿Label Name,Data Type,Class,Assign (Device/Label),Comment
+ESTOP_OK,Bit,VAR_GLOBAL,X0,"비상정지 상태(NC, ON=정상)"
+START_PB,Bit,VAR_GLOBAL,X1,기동 PB
+STOP_PB,Bit,VAR_GLOBAL,X2,정지 PB
+RESET_PB,Bit,VAR_GLOBAL,X3,리셋 PB
+AUTO_MODE,Bit,VAR_GLOBAL,X4,자동/수동 선택(ON=자동)
+INFEED_SENSOR,Bit,VAR_GLOBAL,X5,공급 감지 센서
+BOX_AT_STATION,Bit,VAR_GLOBAL,X6,포장박스 도착 센서(적재 위치)
+REJECT_SENSOR,Bit,VAR_GLOBAL,X7,미픽 통과 감지(벨트 끝)
+CRATE_FULL,Bit,VAR_GLOBAL,X10,적재함 만재 감지
+UR_RUNNING,Bit,VAR_GLOBAL,X11,UR 실행 중
+UR_PROTECTIVE,Bit,VAR_GLOBAL,X12,UR 보호정지
+AIR_OK,Bit,VAR_GLOBAL,X13,에어압 스위치(ON=정상)
+DOOR_OK,Bit,VAR_GLOBAL,X14,안전펜스·도어 인터락(ON=닫힘)
+UR_DONE,Bit,VAR_GLOBAL,X15,UR 적재 완료 신호
+CRATE_PRESENT,Bit,VAR_GLOBAL,X16,적재함 정위치 감지
+BOX_AT_UR,Bit,VAR_GLOBAL,X17,UR 픽 위치 박스 감지
+CONV_RUN,Bit,VAR_GLOBAL,Y0,공급 컨베이어 RUN
+BOX_CONV_RUN,Bit,VAR_GLOBAL,Y1,박스 컨베이어 RUN
+VACUUM_ON,Bit,VAR_GLOBAL,Y2,델타 진공 ON
+VACUUM_BLOW,Bit,VAR_GLOBAL,Y3,델타 진공 파괴(blow-off)
+UR_START,Bit,VAR_GLOBAL,Y4,UR 시작 신호
+SHIP_DRIVE,Bit,VAR_GLOBAL,Y5,출고 구동
+LAMP_GREEN,Bit,VAR_GLOBAL,Y6,스택라이트 녹
+LAMP_YELLOW,Bit,VAR_GLOBAL,Y7,스택라이트 황
+LAMP_RED,Bit,VAR_GLOBAL,Y10,스택라이트 적
+BUZZER,Bit,VAR_GLOBAL,Y11,부저
+CAM_LIGHT,Bit,VAR_GLOBAL,Y12,카메라 조명
+AUTO_RUNNING,Bit,VAR_GLOBAL,M0,자동운전 중
+PAUSED,Bit,VAR_GLOBAL,M1,일시정지
+FAULT,Bit,VAR_GLOBAL,M2,이상
+UR_LOAD_REQ,Bit,VAR_GLOBAL,M10,UR 적재 요청
+UR_LOAD_DONE,Bit,VAR_GLOBAL,M11,UR 적재 완료(1스캔 펄스)
+SHIP_REQ,Bit,VAR_GLOBAL,M20,출고 요청
+DELTA_VAC_REQ,Bit,VAR_GLOBAL,M30,델타 → PLC 진공 요청
+DELTA_BLOW_REQ,Bit,VAR_GLOBAL,M31,델타 → PLC 진공 파괴 요청
+DELTA_PLACE_DONE,Bit,VAR_GLOBAL,M32,델타 박스 배치 완료(펄스)
+DELTA_PERMIT,Bit,VAR_GLOBAL,M33,PLC → 델타 픽 허가
+CMD_START,Bit,VAR_GLOBAL,M100,상위(웹) 기동 요청(펄스)
+CMD_STOP,Bit,VAR_GLOBAL,M101,상위(웹) 정지 요청(펄스)
+CMD_PAUSE,Bit,VAR_GLOBAL,M102,상위(웹) 일시정지 요청(펄스)
+CMD_RESET,Bit,VAR_GLOBAL,M103,상위(웹) 리셋 요청(펄스)
+CMD_RESUME,Bit,VAR_GLOBAL,M104,상위(웹) 재개 요청(펄스)
+LINE_STATE,Word [Signed],VAR_GLOBAL,D100,"라인 상태 코드(0 IDLE,1 READY,2 RUNNING,3 PAUSED,9 ERROR)"
+ERROR_CODE,Word [Signed],VAR_GLOBAL,D101,"에러 코드(1 비상정지,2 도어,3 에어압,4 UR 보호정지,5 UR 시간초과)"
+CNT_INFEED,Word [Signed],VAR_GLOBAL,D110,투입 카운트
+CNT_GOOD,Word [Signed],VAR_GLOBAL,D111,양품 카운트
+CNT_DEFECT,Word [Signed],VAR_GLOBAL,D112,불량 카운트
+BOX_COUNT,Word [Signed],VAR_GLOBAL,D113,박스 내 수량(0~4)
+CRATE_COUNT,Word [Signed],VAR_GLOBAL,D114,적재함 박스 수
+CRATE_TARGET,Word [Signed],VAR_GLOBAL,D115,적재함 목표(CRATE_CAPACITY)
+BOX_STEP,Word [Signed],VAR_GLOBAL,D116,"박스 시퀀스 스텝(0 대기,1 적재,2 이송)"
+UR_STEP,Word [Signed],VAR_GLOBAL,D117,"UR 핸드셰이크 스텝(0 대기,1 요청,2 실행,3 완료확인)"
+SHIP_STEP,Word [Signed],VAR_GLOBAL,D118,"출고 스텝(0 대기,1 출고중)"
+CRATES_SHIPPED,Word [Signed],VAR_GLOBAL,D119,출고 완료 적재함 수
+PDM_LEVEL,Word [Signed],VAR_GLOBAL,D120,"예지보전 단계(0 정상,1 주의,2 위험) — AI 권고"
+BOX_CAPACITY,Word [Signed],VAR_GLOBAL,D121,박스당 공작물 수
+ENCODER,Double Word [Signed],VAR_GLOBAL,D130,"컨베이어 엔코더 누적 카운트(고속카운터 현재값, 32비트)"
+CONV_SPEED,Word [Signed],VAR_GLOBAL,D132,컨베이어 속도
+PICK_QUEUE_LEN,Word [Signed],VAR_GLOBAL,D200,비전 픽 큐 길이
+PICK_QUEUE,Word [Signed](0..95),VAR_GLOBAL,D201,"비전 픽 큐(항목당 6워드: x[0.1mm], y[0.1mm], θ[0.1°], 타입, 엔코더 하위, 엔코더 상위)"
+S_CONV_VIB,Word [Signed],VAR_GLOBAL,D300,컨베이어 진동 RMS
+S_CONV_CURRENT,Word [Signed],VAR_GLOBAL,D301,컨베이어 모터 전류
+S_CONV_TEMP,Word [Signed],VAR_GLOBAL,D302,컨베이어 모터 온도
+S_DELTA_CURRENT,Word [Signed],VAR_GLOBAL,D303,델타 모터 전류
+S_DELTA_TEMP,Word [Signed],VAR_GLOBAL,D304,델타 모터 온도
+S_VACUUM,Word [Signed],VAR_GLOBAL,D305,진공압(음수)
+S_AIR_PRESSURE,Word [Signed],VAR_GLOBAL,D306,공급 에어압
