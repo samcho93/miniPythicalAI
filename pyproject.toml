@@ -1,0 +1,31 @@
+# 저장소 공용 도구 설정 (패키지 정의는 services/*/pyproject.toml)
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["e2e: 주문→생산→출고→ERP 반영 전체 흐름 테스트"]
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["db/migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["factory_common", "erp_api", "mes_api", "tests"]
+
+[tool.mypy]
+python_version = "3.11"
+files = [
+  "services/common/factory_common",
+  "services/erp-api/erp_api",
+  "services/mes-api/mes_api",
+  "db/seed",
+  "tests",
+]
+plugins = ["pydantic.mypy"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true

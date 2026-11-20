@@ -1,0 +1,100 @@
+# 스마트 미니팩토리 개발·실습 스택
+# 사용 전: .env.example 을 .env 로 복사하고 비밀번호를 채우세요.
+# 포트는 개발 PC 로컬(127.0.0.1)에만 노출합니다.
+
+x-api-env: &api-env
+  HW_MODE: ${HW_MODE:-sim}
+  LINE_ID: ${LINE_ID:-line1}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+  ERP_API_URL: http://erp-api:8000
+  MES_API_URL: http://mes-api:8000
+
+x-api-health: &api-health
+  test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health/ready', timeout=3)"]
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 10s
+
+services:
+  db:
+    image: timescale/timescaledb:2.17.2-pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER 를 .env 에 설정하세요}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 를 .env 에 설정하세요}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB 를 .env 에 설정하세요}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["db-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    ports: ["127.0.0.1:1883:1883"]
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mqtt-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER 를 .env 에 설정하세요}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD 를 .env 에 설정하세요}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: ["minio-data:/data"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # DB 마이그레이션(1회 실행 후 종료). API 는 이것이 성공해야 기동합니다.
+  migrate:
+    build:
+      context: .
+      dockerfile: services/api.Dockerfile
+      args: { SERVICE: erp-api, APP_MODULE: erp_api.main }
+    environment: *api-env
+    command: ["alembic", "-c", "db/alembic.ini", "upgrade", "head"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  erp-api:
+    build:
+      context: .
+      dockerfile: services/api.Dockerfile
+      args: { SERVICE: erp-api, APP_MODULE: erp_api.main }
+    environment: *api-env
+    ports: ["127.0.0.1:8001:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck: *api-health
+
+  mes-api:
+    build:
+      context: .
+      dockerfile: services/api.Dockerfile
+      args: { SERVICE: mes-api, APP_MODULE: mes_api.main }
+    environment: *api-env
+    ports: ["127.0.0.1:8002:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck: *api-health
+
+  # 이후 단계에서 추가: line-api, pdm-api, edge-gateway, vision-service,
+  # ai-service, simulator(profile: sim), web
+
+volumes:
+  db-data:
+  mqtt-data:
+  minio-data:

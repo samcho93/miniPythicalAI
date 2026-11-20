@@ -1,0 +1,7 @@
+-e services/common
+-e services/erp-api
+-e services/mes-api
+pytest>=8
+ruff>=0.6
+mypy>=1.11
+types-PyYAML

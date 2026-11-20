@@ -1,0 +1,12 @@
+# 라인 설정 (단위: 미터, 초). 좌표계는 config/calibration/ 과 동일하게 유지합니다.
+# "미확정" 표시 항목은 CLAUDE.md 12장 결정 후 갱신합니다.
+line_id: line1
+
+BOX_CAPACITY: 4        # 포장박스당 공작물 수
+CRATE_CAPACITY: 5      # 적재함당 박스 수 — 미확정(12장 8번), 기본값
+
+# 아래는 3단계(시뮬레이터)·3b단계(3D)에서 채웁니다.
+# conveyor: { speed_mps: 미확정, length_m: 미확정, encoder_ppr: 미확정 }
+# box_slots: []        # 박스 내 배치 슬롯 4개 좌표
+# layout: {}           # 월드 원점·장비 배치
+# models: {}           # public/models/ 의 GLB·URDF 경로

@@ -1,0 +1,27 @@
+# 시크릿 (커밋 금지)
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+
+# 로컬 개발 DB
+*.db
+*.db-journal
+
+# Node
+node_modules/
+web/dist/
+
+# 기타
+.DS_Store
+Thumbs.db
