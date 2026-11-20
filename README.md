@@ -6,6 +6,15 @@ ERP · MES · 미니공장 라인(3D 디지털트윈) · 대시보드와 미니�
 
 > 실제 장비(PLC·UR3·델타·카메라)와의 연동은 **미검증**입니다. 시뮬레이터에서 확인한 항목은 "시뮬레이션 검증"입니다.
 
+## 배포
+
+| 대상 | 주소 | 내용 |
+|---|---|---|
+| GitHub Pages 정적 데모 | https://samcho93.github.io/miniPythicalAI/ | 웹만 배포. 백엔드가 없어 `/line` 3D 는 브라우저 내 시뮬레이션으로 움직이고 대시보드·ERP·MES 는 "연결 끊김". **사이트는 공개**(저장소는 비공개) |
+| 전체 기능 | 서버에서 `make up` (Docker Compose) | ERP·MES·라인 API·시뮬레이터·DB 전부. 서버(강의실/클라우드)는 CLAUDE.md 12장 10번 결정 사항 |
+
+`main` 에 `web/` 변경을 푸시하면 `.github/workflows/pages.yml` 이 데모를 다시 배포합니다.
+
 ## 빠른 시작 — Docker 없이 (SQLite, 내부 버스, 로컬 폴더 저장)
 
 ```bash
