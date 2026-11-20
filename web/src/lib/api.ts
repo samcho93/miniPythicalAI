@@ -1,0 +1,78 @@
+// 백엔드 호출 공통. 변경 요청에는 X-Actor(요청자) 헤더를 붙입니다.
+const ACTOR_KEY = 'factory.actor';
+
+export function getActor(): string {
+  try {
+    return localStorage.getItem(ACTOR_KEY) || 'operator';
+  } catch {
+    return 'operator';
+  }
+}
+
+export function setActor(name: string): void {
+  try {
+    localStorage.setItem(ACTOR_KEY, name.trim() || 'operator');
+  } catch {
+    /* 저장 불가 환경은 무시 */
+  }
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function detailText(body: unknown, fallback: string): string {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const d = (body as { detail: unknown }).detail;
+    if (typeof d === 'string') return d;
+    if (Array.isArray(d))
+      return d
+        .map((e) => (e && typeof e === 'object' && 'msg' in e ? String(e.msg) : String(e)))
+        .join(', ');
+  }
+  return fallback;
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+  if (method !== 'GET') headers.set('X-Actor', encodeURIComponent(getActor()));
+  let resp: Response;
+  try {
+    resp = await fetch(path, { ...init, method, headers });
+  } catch {
+    throw new ApiError(0, '서버에 연결할 수 없습니다.');
+  }
+  const text = await resp.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+  if (!resp.ok) {
+    const fallback =
+      resp.status >= 500
+        ? `서버 오류 (${resp.status})`
+        : `요청을 처리할 수 없습니다 (${resp.status})`;
+    throw new ApiError(resp.status, detailText(body, fallback));
+  }
+  return body as T;
+}
+
+export const get = <T>(path: string) => api<T>(path);
+export const post = <T>(path: string, body?: unknown) =>
+  api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
+
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : '알 수 없는 오류';
+}

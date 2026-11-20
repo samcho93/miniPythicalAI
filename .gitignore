@@ -14,13 +14,22 @@ __pycache__/
 build/
 dist/
 
-# 로컬 개발 DB
+# 로컬 개발 DB·객체 저장(파형·이미지·모델)
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+data/
 
 # Node
 node_modules/
 web/dist/
+web/test-results/
+web/playwright-report/
+web/tsconfig.tsbuildinfo
+
+# Claude 실행 설정(개인 포트 등)
+.claude/
 
 # 기타
 .DS_Store
