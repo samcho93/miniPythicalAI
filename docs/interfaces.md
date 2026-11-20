@@ -62,6 +62,38 @@ POST /api/erp/inventory/production-receipts
 | LOT 유형 | `WORKPIECE`, `BOX`, `CRATE` |
 | 재고 이력 | `RECEIPT`, `ISSUE`, `SHIPMENT`, `ADJUST` |
 
-## 6. 이후 단계에서 추가할 것
+## 6. 웹 ↔ 백엔드 (라인·시뮬레이터·예지보전·대시보드)
 
-MQTT 토픽 페이로드(`factory/{line_id}/...`), line-api WebSocket 상태 메시지, pdm-api 계약.
+`docs/web_api_contract.md` 와 스냅샷 예시 `docs/samples/line_snapshot.json` 이 기준입니다.
+스냅샷 스키마 원본: `services/common/factory_common/twin.py`.
+
+## 7. MQTT 토픽 (게이트웨이 → 레코더·라인 API)
+
+규칙 `factory/{line_id}/{domain}/{entity}/{metric}`. `MQTT_URL` 이 없으면 같은 토픽을 프로세스 내부 버스로 주고받습니다.
+모든 페이로드는 JSON, 시각 `ts` 는 ISO 8601(UTC).
+
+| 토픽 | 주기 | 페이로드 |
+|---|---|---|
+| `factory/line1/line/snapshot` | 10 Hz | `{seq, ts}` (전체 스냅샷은 `GET /api/line/state`·WS) |
+| `factory/line1/line/event` | 발생 시 | `{ts, type, equipment_code, message, ...}` type: `STATE`(+state, error_code, error_text), `BOX_FULL`(+box), `BOX_LOADED`(+box), `CRATE_SHIPPED`(+crate{lot_no, boxes[{lot_no, pieces[]}]}, defect_total), `COMMAND`, `ALARM`, `PDM`, `MES` |
+| `factory/line1/plc/tag/{TAG}` | 변화 시 | `{ts, tag, value}` (LINE_STATE, ERROR_CODE, CNT_*, BOX_COUNT, CRATE_COUNT, CRATES_SHIPPED, PDM_LEVEL) |
+| `factory/line1/sensor/{EQ}/{metric}` | 1 s | `{ts, equipment_code, metric, value, unit, cond{speed, running, work_order_no}}` |
+| `factory/line1/sensor/{EQ}/vibration` | 2 s | `{ts, equipment_code, sample_rate_hz, wave_b64(float32 LE), cond}` |
+| `factory/line1/robot/{UR3-01\|DELTA-01}/state` | 1 s | `{ts, equipment_code, state, safety, joints, tcp, currents, temps}` |
+| `factory/line1/vision/pick/detection` | 트랙 확정 시 | `{ts, track_id, x, y, theta_deg, length, width, confidence, encoder, status}` |
+| `factory/line1/vision/pdm/{belt\|pad}` | 10 s | `{ts, equipment_code, target, metrics{belt_offset_mm \| pad_contamination_pct}, jpeg_b64}` |
+| `factory/line1/pdm/alert` | 알람 발생·상향 시 | `{id, equipment_code, level, message, evidence[]}` |
+
+## 8. 라인 → MES/ERP 자동 보고 (`factory_app/mes_link.py`)
+
+| 라인 이벤트 | 호출 |
+|---|---|
+| `CRATE_SHIPPED` | 진행 중 작업오더(없으면 대기 오더 자동 시작, 둘 다 없으면 보류·재시도) → `POST /api/mes/results`(적재함 LOT, 박스 LOT) → 공작물 LOT `POST /api/mes/lots`(parent=박스) → 미픽 불량 `POST /api/mes/quality`(MISSED_PICK) → 계획의 수주 라인으로 `POST /api/erp/shipments` + confirm |
+| `STATE` | `POST /api/mes/equipment/{code}/state`, ERROR 진입 시 `POST /api/mes/alarms`, 해제 시 clear |
+| PdM 알람 | `POST /api/mes/maintenance`(source=PDM_ALERT) → `POST /api/pdm/alerts/{id}/link` |
+
+## 9. 하드웨어 어댑터 (`factory_edge/adapters/base.py`)
+
+`PlcAdapter`, `DeltaRobotAdapter(pick/place/home/get_state)`, `UrAdapter(get_state/dashboard)`,
+`SensorAdapter`, `CameraAdapter`, `PdmCameraAdapter`. sim 구현은 `adapters/sim.py`,
+실제는 `adapters/mc.py`(MC 3E) · `adapters/real.py`(UR Dashboard/RTDE, OpenCV, 델타 스텁).

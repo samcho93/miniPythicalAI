@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "factory-app"
+version = "0.1.0"
+description = "통합 백엔드 (ERP·MES·라인·예지보전·대시보드 API + 게이트웨이 런타임)"
+requires-python = ">=3.11"
+dependencies = [
+  "factory-common", "erp-api", "mes-api", "line-api", "pdm-api",
+  "factory-edge", "factory-ai",
+]
+
+[tool.setuptools.packages.find]
+include = ["factory_app*"]

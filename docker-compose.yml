@@ -1,20 +1,18 @@
-# 스마트 미니팩토리 개발·실습 스택
+# 스마트 미니팩토리 개발·실습 스택  (작성 환경에 Docker 가 없어 실행 미검증)
 # 사용 전: .env.example 을 .env 로 복사하고 비밀번호를 채우세요.
 # 포트는 개발 PC 로컬(127.0.0.1)에만 노출합니다.
+#
+#   make up        → db, mqtt, minio, migrate, app(통합 백엔드 + 시뮬레이터), web
+#   make split     → ERP·MES 를 별도 컨테이너로도 띄움(profile: split, 서비스 경계 확인용)
 
-x-api-env: &api-env
-  HW_MODE: ${HW_MODE:-sim}
-  LINE_ID: ${LINE_ID:-line1}
-  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-  ERP_API_URL: http://erp-api:8000
-  MES_API_URL: http://mes-api:8000
+x-db-url: &db-url postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
 
 x-api-health: &api-health
   test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health/ready', timeout=3)"]
   interval: 10s
   timeout: 5s
   retries: 6
-  start_period: 10s
+  start_period: 15s
 
 services:
   db:
@@ -44,7 +42,7 @@ services:
       retries: 6
 
   minio:
-    image: minio/minio:latest
+    image: minio/minio:RELEASE.2024-10-13T13-34-11Z
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER 를 .env 에 설정하세요}
@@ -57,42 +55,73 @@ services:
       timeout: 5s
       retries: 6
 
-  # DB 마이그레이션(1회 실행 후 종료). API 는 이것이 성공해야 기동합니다.
+  # DB 마이그레이션 + 시드(1회 실행 후 종료). 앱은 이것이 성공해야 기동합니다.
   migrate:
-    build:
-      context: .
-      dockerfile: services/api.Dockerfile
-      args: { SERVICE: erp-api, APP_MODULE: erp_api.main }
-    environment: *api-env
-    command: ["alembic", "-c", "db/alembic.ini", "upgrade", "head"]
+    build: { context: ., dockerfile: services/app.Dockerfile }
+    environment:
+      DATABASE_URL: *db-url
+    command: ["sh", "-c", "alembic -c db/alembic.ini upgrade head && python db/seed/seed.py"]
     depends_on:
       db: { condition: service_healthy }
     restart: "no"
 
+  # 통합 백엔드: ERP·MES·라인·예지보전·대시보드 API + 게이트웨이(sim/real) + 레코더 + AI 엔진
+  app:
+    build: { context: ., dockerfile: services/app.Dockerfile }
+    environment:
+      DATABASE_URL: *db-url
+      HW_MODE: ${HW_MODE:-sim}
+      LINE_ID: ${LINE_ID:-line1}
+      SIM_AUTOSTART: ${SIM_AUTOSTART:-false}
+      MQTT_URL: mqtt://mqtt:1883
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      PLC_HOST: ${PLC_HOST:-}
+      UR_HOST: ${UR_HOST:-}
+      SAFETY_CHECKLIST_ACK: ${SAFETY_CHECKLIST_ACK:-}
+      PORT: "8000"
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      mqtt: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    healthcheck: *api-health
+
+  web:
+    build: { context: ./web }
+    ports: ["127.0.0.1:8080:80"]
+    depends_on:
+      app: { condition: service_healthy }
+
+  # --- 선택: ERP·MES 를 독립 서비스로 (profile: split) ---------------------------
   erp-api:
+    profiles: ["split"]
     build:
       context: .
       dockerfile: services/api.Dockerfile
       args: { SERVICE: erp-api, APP_MODULE: erp_api.main }
-    environment: *api-env
+    environment:
+      DATABASE_URL: *db-url
+      MES_API_URL: http://mes-api:8000
     ports: ["127.0.0.1:8001:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck: *api-health
 
   mes-api:
+    profiles: ["split"]
     build:
       context: .
       dockerfile: services/api.Dockerfile
       args: { SERVICE: mes-api, APP_MODULE: mes_api.main }
-    environment: *api-env
+    environment:
+      DATABASE_URL: *db-url
+      ERP_API_URL: http://erp-api:8000
     ports: ["127.0.0.1:8002:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck: *api-health
-
-  # 이후 단계에서 추가: line-api, pdm-api, edge-gateway, vision-service,
-  # ai-service, simulator(profile: sim), web
 
 volumes:
   db-data:

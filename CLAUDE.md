@@ -105,7 +105,8 @@
 │   ├─ edge-gateway/           # adapters/{plc,ur,delta,sensors}.py + sim 구현
 │   ├─ vision-service/         # pick_detector, pdm_vision, calibration
 │   ├─ ai-service/             # features, train, infer, registry
-│   └─ simulator/              # 공장 시뮬레이터 (PLC·로봇·카메라·센서·고장 주입)
+│   ├─ simulator/              # 공장 시뮬레이터 (PLC·로봇·카메라·센서·고장 주입)
+│   └─ app/                    # 통합 백엔드 factory_app (런타임·레코더·MES 연동·대시보드, 14장 참고)
 ├─ web/                        # React 앱 (pages/dashboard,erp,mes,line,all), src/twin/(3D 디지털트윈), public/models/(GLB·URDF)
 ├─ db/                         # migrations, seed, 스키마 문서
 ├─ plc/                        # 래더 설계 명세, ST 코드, 라벨/코멘트 CSV, I/O 목록
@@ -384,13 +385,28 @@ make lint                 # ruff, mypy, eslint
 
 | 단계 | 상태 | 검증 |
 |---|---|---|
-| 0 | 완료 | 로컬(SQLite) 헬스체크·마이그레이션 왕복 테스트 통과. **`make up`(Docker Compose)은 미검증** — 작성 PC에 Docker 없음, YAML 문법만 확인 |
-| 1 | 완료 (ERP·MES·감사 로그 테이블) | 주문→작업오더→실적→출고 API 테스트 통과(SQLite). **PostgreSQL/TimescaleDB 에서는 미검증**. 시계열·AI 테이블은 6·7단계에서 추가 |
-| 2~8 | 미착수 | |
+| 0 | 완료 | 로컬(SQLite) 헬스체크·마이그레이션 왕복 통과. **Docker Compose 기동 미검증**(작성 PC에 Docker 없음) |
+| 1 | 완료 | 주문→작업오더→실적→출고 API 테스트 통과(SQLite). **PostgreSQL/TimescaleDB 미검증** |
+| 2 | 완료 | 4개 화면 + `/all`. 빌드·린트·Vitest·Playwright 통과, 실제 백엔드 연결 확인(내장 브라우저, 텍스트 기준) |
+| 3 | 완료 | 시뮬레이션 검증: 공급→박스 4개→UR 적재→적재함 출고 자동 반복, 실적·LOT·ERP 출고까지 e2e 통과 |
+| 3b | 완료 | 3D 트윈(프리미티브 모델). 시뮬 상태 반영 확인, 성능 측정 60fps(헤드리스 Edge, Iris Xe). 실 GPU 화면 육안 확인은 일부만 |
+| 4 | 완료 | `plc_map.yaml`, MC 3E 어댑터 ↔ 시뮬 MC 서버 통합 테스트, 래더 명세·ST·CSV. **실제 MELSEC 미검증** |
+| 5 | 완료 | 합성 영상 검출 정확도 측정(위치 < 1 mm, 각도 < 1°), 트래킹, MJPEG. **실카메라 미검증** |
+| 6 | 완료 | 센서·진동 파형·예지보전 비전 → 시계열 저장 → `feature_window` 자동 적재(시뮬레이션 검증) |
+| 7 | 완료 | 학습·레지스트리·추론, 고장 주입→알람→정비 오더→대시보드·PLC 단계 신호(시뮬레이션 검증) |
+| 8 | 코드·문서만 | 실장비 어댑터(MC, UR Dashboard/RTDE, OpenCV), 델타는 스텁, 시운전·안전 점검표 문서. **실장비 전부 미검증** |
 
-구현 중 정한 사항(세부는 `docs/interfaces.md`, `db/schema.md`):
+구현 중 정한 사항(세부는 `docs/interfaces.md`, `docs/web_api_contract.md`, `db/schema.md`):
 - 완제품 단위는 **박스**(공작물 4개입, 품목 `FG-BOX4`), MES 실적 1건 = 적재함 1개.
 - ERP↔MES 는 HTTP 로 연동하고 멱등 키(`plan_no`, `lot_no`)와 재전송(`erp_synced`)으로 일관성을 맞춤.
-- 요청자는 인증 확정 전까지 `X-Actor` 헤더로 받음(12장 9번 결정 시 교체).
-- `DATABASE_URL` 미설정 시 SQLite 파일로 동작(Docker 없이 개발·테스트 가능).
-- `db/alembic.ini` 는 ASCII 로만 작성(한국어 Windows 에서 cp949 로 읽혀 깨짐).
+- 요청자는 인증 확정 전까지 `X-Actor` 헤더(웹은 URL 인코딩)로 받음(12장 9번 결정 시 교체).
+- `DATABASE_URL` 미설정 시 SQLite, `MQTT_URL` 미설정 시 프로세스 내부 버스, `MINIO_ENDPOINT` 미설정 시 로컬 폴더.
+- **통합 백엔드(`services/app`, `factory_app`)**: 개발·실습 편의를 위해 ERP·MES·라인·예지보전 API 와 게이트웨이·레코더·AI 엔진을
+  한 프로세스로 실행합니다. 패키지는 3장 서비스 경계대로 나뉘어 있고 서비스 간 호출은 HTTP(자기 자신)로 보내며,
+  ERP·MES 는 compose `split` 프로파일로 별도 컨테이너 실행도 가능합니다(3장 구성과 다른 점).
+- 라인 → MES/ERP 자동 보고: 적재함 출고마다 실적·LOT·품질·ERP 출고 확정. 작업오더가 없으면 보류 후 재시도.
+- 12장 미확정 항목은 `config/line.yaml` 의 `[가정값]`으로 진행(CRATE_CAPACITY 5, 컨베이어 0.08 m/s, 엔코더 10000/m,
+  공작물 60×30×15 mm, UR↔PLC 디지털 I/O, 델타 별도 제어기 가정, 출고는 배출 컨베이어 가정).
+- PLC 맵에 4.5 초안에 없던 디바이스를 추가(`ext: true` 표시: 웹 명령 펄스 M100~, 델타 핸드셰이크 M30~, UR_DONE X15 등).
+- 이상 점수 = max(IsolationForest 정규화 점수, 특징 z-점수/한계), 1.0 이상이 3윈도우(15초) 연속이면 주의, 12윈도우면 위험.
+- `db/alembic.ini` 는 ASCII 로만 작성(한국어 Windows 에서 cp949 로 읽혀 깨짐). PowerShell 로 `.env` 를 쓸 때 BOM 주의.

@@ -3,7 +3,7 @@ from fastapi import FastAPI
 
 from factory_common.api import health_router
 from factory_common.settings import get_settings
-from mes_api.routers import equipment, results, work_orders
+from mes_api.routers import equipment, oee, results, work_orders
 
 PREFIX = "/api/mes"
 
@@ -19,7 +19,7 @@ def create_app() -> FastAPI:
     app.state.peer = httpx.Client(base_url=get_settings().erp_api_url, timeout=5.0)
 
     app.include_router(health_router("mes-api"))
-    for module in (work_orders, results, equipment):
+    for module in (work_orders, results, equipment, oee):
         app.include_router(module.router, prefix=PREFIX)
     return app
 

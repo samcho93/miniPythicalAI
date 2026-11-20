@@ -52,8 +52,10 @@ ERP·MES 는 OpenAPI(`/api/erp/docs`, `/api/mes/docs`) 가 기준입니다. 이 
 | GET | `/api/pdm/health` | `[{equipment_code, name, level, health (0~1), anomaly_score, model: "anomaly-CONV-01 v2"\|null, ts}]` |
 | GET | `/api/pdm/alerts?status=OPEN` | `[{id, equipment_code, level, message, evidence: [{feature, value, z}], status: OPEN\|ACK\|CLOSED, created_at, maintenance_order_no}]` |
 | POST | `/api/pdm/alerts/{id}/ack` | 알람 확인 → 알람 객체 |
+| POST | `/api/pdm/alerts/{id}/close` | 알람 종료 → `{id, status}` |
+| POST | `/api/pdm/alerts/{id}/link` | 정비 오더 연결 `{"maintenance_order_no": "MO-000001"}` (게이트웨이 자동 연동용) |
 | GET | `/api/pdm/inference?equipment_code=CONV-01&minutes=30` | `[{ts, anomaly_score, level, predicted_fault, fault_probs}]` (오름차순). anomaly_score ≥ 1 이 임계 초과 |
-| GET | `/api/pdm/features?equipment_code=CONV-01&limit=100` | `[{id, ts_start, ts_end, label, features: {...}, cond: {...}}]` 최신순 |
+| GET | `/api/pdm/features?equipment_code=CONV-01&limit=100` | `[{id, ts_start, ts_end, label, features: {...}, cond: {...}}]` 최신순. label: `normal`, 고장 유형, `recovery`(고장 종료 후 90초, 학습 제외). features 가 비어 있으면 평가 제외 구간(`cond.skip_reason`) |
 | GET | `/api/pdm/datasets` · POST | 목록 / 생성 `{"name": "...", "minutes": 60}` → `{id, name, start_ts, end_ts, n_windows, label_counts}` |
 | GET | `/api/pdm/models` | `[{id, name, version, kind: anomaly\|classifier, equipment_code, status: CANDIDATE\|PRODUCTION\|ARCHIVED, metrics, threshold, created_at}]` |
 | POST | `/api/pdm/models/train` | `{"dataset_version_id": 1}` → 설비별 모델 학습·등록, `[모델]` 반환(수 초 소요) |

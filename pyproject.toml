@@ -13,7 +13,13 @@ extend-exclude = ["db/migrations/versions"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["factory_common", "erp_api", "mes_api", "tests"]
+known-first-party = [
+  "factory_common", "erp_api", "mes_api", "line_api", "pdm_api", "factory_sim",
+  "factory_vision", "factory_edge", "factory_ai", "factory_app", "tests",
+]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 110  # 한글은 표시 폭 2 로 계산되므로 주석·메시지용 여유
 
 [tool.mypy]
 python_version = "3.11"
@@ -21,6 +27,13 @@ files = [
   "services/common/factory_common",
   "services/erp-api/erp_api",
   "services/mes-api/mes_api",
+  "services/line-api/line_api",
+  "services/pdm-api/pdm_api",
+  "services/simulator/factory_sim",
+  "services/vision-service/factory_vision",
+  "services/edge-gateway/factory_edge",
+  "services/ai-service/factory_ai",
+  "services/app/factory_app",
   "db/seed",
   "tests",
 ]
@@ -29,3 +42,7 @@ disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "joblib.*", "paho.*", "rtde_receive.*", "minio.*"]
+ignore_missing_imports = true

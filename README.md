@@ -2,10 +2,11 @@
 
 ERP · MES · 미니공장 라인(3D 디지털트윈) · 대시보드와 미니공장(MELSEC PLC + UR3 + Delta + 비전)을
 연결하는 교육·실습용 플랫폼입니다. 기준 문서는 [CLAUDE.md](CLAUDE.md) 입니다.
+**하드웨어 없이 시뮬레이터로 전체 흐름(주문 → 생산 → 출고 → ERP, 예지보전 알람 → 정비 오더)이 돌아갑니다.**
 
-**현재 진행**: 0단계(골격)·1단계(DB + ERP/MES API) 완료. 웹 화면·시뮬레이터는 아직 없습니다.
+> 실제 장비(PLC·UR3·델타·카메라)와의 연동은 **미검증**입니다. 시뮬레이터에서 확인한 항목은 "시뮬레이션 검증"입니다.
 
-## 빠른 시작 — Docker 없이 (SQLite)
+## 빠른 시작 — Docker 없이 (SQLite, 내부 버스, 로컬 폴더 저장)
 
 ```bash
 python -m venv .venv
@@ -13,41 +14,52 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 alembic -c db/alembic.ini upgrade head
 python db/seed/seed.py
-uvicorn erp_api.main:app --port 8001     # 터미널 1
-uvicorn mes_api.main:app --port 8002     # 터미널 2
+uvicorn factory_app.main:app --port 8000          # 터미널 1: 통합 백엔드 + 시뮬레이터
+cd web && npm install && npm run dev              # 터미널 2: 웹 (http://localhost:5173)
 ```
 
-- ERP API 문서: http://localhost:8001/api/erp/docs
-- MES API 문서: http://localhost:8002/api/mes/docs
-- `DATABASE_URL` 을 지정하지 않으면 `factory_dev.db`(SQLite) 를 사용합니다.
+- 화면: `/dashboard` `/erp` `/mes` `/line` `/all` (각 화면 `?embed=1`, 라인 `?quality=low`, 백엔드 없이 3D 보기 `/line?mock=1`)
+- API 문서: http://127.0.0.1:8000/docs
+- 라인 시작: `/line` 의 **기동** 버튼(확인 대화상자) 또는 `.env` 에 `SIM_AUTOSTART=true`
+- 포트 8000 이 사용 중이면 `.env` 에 `PORT=8100`, `web/.env.local` 에 `VITE_API_TARGET=http://127.0.0.1:8100` (BOM 없는 UTF-8)
 
-## 전체 스택 — Docker Compose (PostgreSQL + TimescaleDB, MQTT, MinIO)
+## 전체 스택 — Docker Compose (TimescaleDB, Mosquitto, MinIO, app, web)
 
 ```bash
 copy .env.example .env    # 비밀번호를 채운 뒤
-make up                   # 기동 + 헬스체크 대기 (마이그레이션 자동 적용)
-make seed
+make up                   # 웹: http://localhost:8080, API: http://localhost:8000
 make down
 ```
 
-> Compose 구성은 작성 환경에 Docker 가 없어 **실행 미검증**입니다(YAML 문법만 확인).
+> Compose 구성은 작성 환경에 Docker 가 없어 **실행 미검증**입니다(`docker compose config` 문법 검사는 CI 에 포함).
 
 ## 개발 명령
 
 | 명령 | 내용 |
 |---|---|
-| `make test` | 단위·통합 테스트 (SQLite, Docker 불필요) |
-| `make e2e` | 주문→생산→출고 e2e |
-| `make lint` | ruff + mypy |
-| `make migrate` / `make seed` | 컨테이너에서 마이그레이션·시드 |
-| `make migrate-local` / `make seed-local` | 로컬(SQLite)에서 마이그레이션·시드 |
+| `make test` | pytest(파이썬 전체) + Vitest(웹) |
+| `make e2e` | 시뮬레이터 기반 e2e (주문→생산→출고→ERP, 고장 주입→알람→정비) |
+| `make lint` | ruff + mypy + eslint/prettier |
+| `make gen-data` | 예지보전 학습 데이터 빠른 생성 + 학습 |
+| `make plc-csv` | `config/plc_map.yaml` → `plc/*.csv` |
+| `cd web && npm run e2e` / `npm run perf` | Playwright 스크린샷 / 3D 렌더 fps 측정 |
 
 ## 구조
 
 ```
-config/      라인 설정 (line.yaml)
-services/    common(공용 모델·계약), erp-api, mes-api   ← 이후 line-api, pdm-api, simulator ...
+config/      line.yaml(배치·용량·가정값), plc_map.yaml(PLC 디바이스 맵, 단일 진실 원천), calibration/
+services/
+  common/          factory_common: 설정, DB 모델, 스냅샷 계약, 버스, KPI
+  erp-api/ mes-api/ line-api/ pdm-api/   API 라우터 (독립 실행도 가능: erp/mes)
+  simulator/       공장 시뮬레이터(PLC 시퀀스, 델타·UR3, 센서·고장 주입, 합성 카메라, MC 서버)
+  vision-service/  피킹 검출, 트래킹, 보정, 예지보전 비전
+  edge-gateway/    어댑터(sim/MC/real) + 게이트웨이(픽 스케줄링, LOT 흐름, 발행)
+  ai-service/      특징 추출, 데이터셋, 학습, 추론·알람
+  app/             통합 백엔드(factory_app): 런타임, 레코더, MES 연동, 대시보드
+web/         React + TS + Vite, 3D 트윈(src/twin)
 db/          Alembic 마이그레이션, 시드, schema.md
-docs/        interfaces.md (서비스 간 계약)
-tests/       pytest (API 수준 e2e 포함)
+plc/         래더 설계 명세, ST, I/O·라벨 CSV
+robots/      UR3 동작 명세·URScript 예시, 델타 동작 명세
+docs/        interfaces, web_api_contract, calibration, commissioning, scenarios
+tests/       pytest (단위·통합·e2e)
 ```

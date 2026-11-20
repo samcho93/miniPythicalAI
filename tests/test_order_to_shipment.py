@@ -201,7 +201,8 @@ def test_shipment_guards(seeded: Stack) -> None:
 
 def test_equipment_alarm_maintenance(seeded: Stack) -> None:
     s = seeded
-    assert {e["code"] for e in s.mes.get("/api/mes/equipment").json()} >= {"CONV-01", "UR3-01"}
+    codes = {e["code"] for e in s.mes.get("/api/mes/equipment").json()}
+    assert codes >= {"LINE-01", "CONV-01", "DELTA-01", "UR3-01", "AIR-01"}
 
     eq = s.mes.post("/api/mes/equipment/CONV-01/state", json={"state": "RUNNING"}).json()
     assert eq["state"] == "RUNNING"

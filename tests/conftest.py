@@ -7,8 +7,10 @@
 import importlib.util
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 from alembic import command
@@ -68,3 +70,36 @@ def seeded(stack: Stack) -> Stack:
     with session_factory()() as db:
         load_seed_module().seed(db)
     return stack
+
+
+@dataclass
+class Plant:
+    """통합 앱 + 수동 진행 런타임(시뮬레이터). client 하나로 모든 API 를 호출합니다."""
+
+    client: TestClient
+    app: FastAPI
+    runtime: Any
+
+
+@pytest.fixture()
+def plant(database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Plant]:
+    from factory_app.main import create_app
+    from factory_app.runtime import Runtime
+    from factory_common.objstore import LocalObjectStore
+    from factory_common.settings import get_settings
+
+    monkeypatch.setenv("OBJECT_DIR", str(tmp_path / "objects"))
+    monkeypatch.setenv("SIM_SEED", "7")
+    get_settings.cache_clear()
+    with session_factory()() as db:
+        load_seed_module().seed(db)
+    app = create_app(start_runtime=False)
+    store = LocalObjectStore(tmp_path / "objects")
+    app.state.object_store = store
+    with TestClient(app) as client:
+        client.headers["X-Actor"] = "tester"
+        app.state.peer = client
+        rt = Runtime(client, store=store, origin=datetime(2026, 11, 21, 0, 0, tzinfo=UTC))
+        app.state.runtime = rt
+        yield Plant(client=client, app=app, runtime=rt)
+        rt.bus.close()

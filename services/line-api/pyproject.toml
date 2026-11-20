@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "line-api"
+version = "0.1.0"
+description = "라인 API (상태·WebSocket·상위 명령·카메라·센서) + 시뮬레이터 API"
+requires-python = ">=3.11"
+dependencies = ["factory-common"]
+
+[tool.setuptools.packages.find]
+include = ["line_api*"]

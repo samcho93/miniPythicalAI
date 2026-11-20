@@ -1,7 +1,15 @@
--e services/common
+﻿-e services/common
 -e services/erp-api
 -e services/mes-api
+-e services/line-api
+-e services/pdm-api
+-e services/simulator
+-e services/vision-service
+-e services/edge-gateway
+-e services/ai-service
+-e services/app
 pytest>=8
 ruff>=0.6
 mypy>=1.11
 types-PyYAML
+
