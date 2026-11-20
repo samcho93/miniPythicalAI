@@ -24,6 +24,10 @@ from factory_common.models import DatasetVersion, Equipment, FeatureWindow, Mode
 from factory_common.objstore import ObjectStore
 
 MIN_RUNNING = 0.5
+EXCLUDED_LABELS = ("recovery",)  # 고장 직후 잔류 구간: 학습·평가 제외
+# 이산적이거나 정상 분산이 거의 0 인 특징의 z-점수 분모 하한(단위는 특징 단위)
+STD_FLOOR = {"pick_fail_rate": 5.0, "pad_contamination": 1.5, "belt_offset_abs": 0.6,
+             "temp_mean": 1.0, "current_std": 0.02}
 
 
 def create_dataset(
@@ -56,7 +60,8 @@ def _load(db: Session, ds: DatasetVersion, eq_id: int) -> list[FeatureWindow]:
                FeatureWindow.ts_end <= ds.end_ts)
         .order_by(FeatureWindow.ts_start)
     ).all()
-    return [r for r in rows if r.features and r.cond.get("running_ratio", 0) >= MIN_RUNNING]
+    return [r for r in rows if r.features and r.cond.get("running_ratio", 0) >= MIN_RUNNING
+            and r.label not in EXCLUDED_LABELS]
 
 
 def _next_version(db: Session, name: str) -> int:
@@ -123,12 +128,14 @@ def train_models(
         model = IsolationForest(n_estimators=200, contamination="auto", random_state=seed)
         model.fit(scaler.transform(x_tr))
         raw_tr = -model.score_samples(scaler.transform(x_tr))
-        mean, std = x_tr.mean(axis=0), x_tr.std(axis=0) + 1e-6 + 0.02 * np.abs(x_tr.mean(axis=0))
+        mean = x_tr.mean(axis=0)
+        floor = np.array([STD_FLOOR.get(n, 1e-3) for n in names])
+        std = np.maximum(np.maximum(x_tr.std(axis=0), 0.02 * np.abs(mean)), floor)
         z_tr = np.abs((x_tr - mean) / std).max(axis=1)
         art = {"scaler": scaler, "model": model, "feature_names": names, "mean": mean,
                "std": std, "a_median": float(np.median(raw_tr)),
                "a_thr": float(np.quantile(raw_tr, 0.995)),
-               "z_limit": max(5.0, 1.3 * float(z_tr.max()))}
+               "z_limit": max(6.0, 1.3 * float(np.quantile(z_tr, 0.99)))}
         score_all = anomaly_scores(art, x_all)
         score_val = anomaly_scores(art, x_val) if len(x_val) else np.array([])
         metrics: dict[str, Any] = {
@@ -168,7 +175,7 @@ def train_models(
             clf = RandomForestClassifier(n_estimators=200, random_state=seed,
                                          class_weight="balanced").fit(x_a, y_a)
             pred = clf.predict(x_b)
-            per_class = {c: float(np.mean(pred[y_b == c] == c)) for c in np.unique(y_b)}
+            per_class = {str(c): float(np.mean(pred[y_b == c] == c)) for c in np.unique(y_b)}
             out.append(_register(
                 db, store, f"classifier-{code}", "classifier", eq.id, ds, names,
                 {"accuracy": float(np.mean(pred == y_b)), "recall_by_class": per_class,

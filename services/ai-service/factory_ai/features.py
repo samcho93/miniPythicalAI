@@ -27,6 +27,9 @@ from factory_common.objstore import ObjectStore
 
 TARGET_EQUIPMENT = ("CONV-01", "DELTA-01")
 BANDS = ((0, 50), (50, 200), (200, 500), (500, 1000))
+# 고장 종료 직후 잔류 영향(모터 잔열, 최근 20회 픽 실패율, 10초 주기 비전 값)이 남는 구간.
+# "normal" 과 섞이지 않도록 "recovery" 로 라벨링하고 학습·평가에서 제외합니다.
+RECOVERY_S = 90.0
 
 
 def wave_to_bytes(wave: NDArray[np.float32]) -> bytes:
@@ -131,10 +134,13 @@ def _extract_one(
                                        list(vis_events), we)
         mid = ws + step / 2
         label, fault_id = "normal", None
+        recovery = timedelta(seconds=RECOVERY_S)
         for f in faults:
             f_end = as_utc(f.ended_at) if f.ended_at else None
             if as_utc(f.started_at) <= mid and (f_end is None or mid < f_end):
                 label, fault_id = f.fault_type, f.id
+            elif label == "normal" and f_end is not None and f_end <= mid < f_end + recovery:
+                label, fault_id = "recovery", f.id
         db.add(FeatureWindow(
             equipment_id=eq_id, line_id=line_id, ts_start=ws, ts_end=we, features=feats,
             cond=cond, label=label, fault_event_id=fault_id,
@@ -178,15 +184,16 @@ def _window_features(
                  "current_std": float(np.std(run_current)),
                  "temp_mean": mean("temp"),
                  "belt_offset_abs": abs(float(latest_vis.get("belt_offset_mm") or 0.0))}
-        running_vibs = [v for v in vibs if (v.cond_speed or 0) > 0] or vibs
+        running_vibs = [v for v in vibs if (v.cond_speed or 0) > 0]
+        cond["conveyor_running_ratio"] = float(np.mean([(r.cond_speed or 0) > 0 for r in own]))
+        if not running_vibs:
+            # 컨베이어가 이 구간 내내 멈춰 있었음: 운전조건이 달라 평가하지 않습니다.
+            cond["skip_reason"] = "conveyor_stopped"
+            return {}, cond
         parts = [vibration_features(wave_from_bytes(store.get(v.object_key)), v.sample_rate_hz)
                  for v in running_vibs]
-        if parts:
-            for key in parts[0]:
-                feats[key] = float(np.mean([p[key] for p in parts]))
-        else:
-            feats.update({"vib_rms": 0.0, "vib_kurtosis": 0.0, "vib_crest": 0.0,
-                          **{f"vib_band_{lo}_{hi}": -9.0 for lo, hi in BANDS}})
+        for key in parts[0]:
+            feats[key] = float(np.mean([p[key] for p in parts]))
     else:
         feats = {"current_mean": mean("current"), "temp_mean": mean("temp"),
                  "vacuum_mean": mean("vacuum"),
