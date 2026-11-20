@@ -1,0 +1,105 @@
+"""AI 계층 테이블 (CLAUDE.md 6.4).
+
+추적 경로: 원시(sensor_reading, vibration_window) → feature_window → dataset_version
+          → model_registry → inference_result → pdm_alert (→ maintenance_order)
+"""
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from factory_common.models.base import Base, now_col
+
+
+class FaultInjectionEvent(Base):
+    """고장 주입 이력 — 라벨의 출처."""
+
+    __tablename__ = "fault_injection_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    fault_type: Mapped[str] = mapped_column(String(40), index=True)
+    severity: Mapped[float]
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FeatureWindow(Base):
+    __tablename__ = "feature_window"
+    __table_args__ = (UniqueConstraint("equipment_id", "ts_start"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    line_id: Mapped[str] = mapped_column(String(40))
+    ts_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ts_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    features: Mapped[dict[str, float]] = mapped_column(JSON)
+    cond: Mapped[dict[str, Any]] = mapped_column(JSON)  # 운전조건(속도, 가동 비율, 작업오더)
+    label: Mapped[str] = mapped_column(String(40), index=True, default="normal")
+    fault_event_id: Mapped[int | None] = mapped_column(ForeignKey("fault_injection_event.id"))
+    n_raw: Mapped[int] = mapped_column(default=0)  # 근거 원시 레코드 수
+
+
+class DatasetVersion(Base):
+    """학습 데이터 스냅샷 정의(기간·설비·라벨 규칙). 실제 행은 feature_window 에서 조건으로 재현합니다."""
+
+    __tablename__ = "dataset_version"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    start_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    equipment_codes: Mapped[list[str]] = mapped_column(JSON)
+    label_rule: Mapped[dict[str, Any]] = mapped_column(JSON)
+    n_windows: Mapped[int]
+    label_counts: Mapped[dict[str, int]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = now_col()
+
+
+class ModelRegistry(Base):
+    __tablename__ = "model_registry"
+    __table_args__ = (UniqueConstraint("name", "version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), index=True)
+    version: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(20))  # anomaly / classifier
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    dataset_version_id: Mapped[int] = mapped_column(ForeignKey("dataset_version.id"), index=True)
+    feature_names: Mapped[list[str]] = mapped_column(JSON)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON)
+    threshold: Mapped[float | None]
+    artifact_key: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), index=True)  # CANDIDATE / PRODUCTION / ARCHIVED
+    created_at: Mapped[datetime] = now_col()
+
+
+class InferenceResult(Base):
+    __tablename__ = "inference_result"
+
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), primary_key=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("model_registry.id"), primary_key=True)
+    feature_window_id: Mapped[int] = mapped_column(ForeignKey("feature_window.id"), index=True)
+    anomaly_score: Mapped[float]  # 1.0 이상 = 임계 초과
+    level: Mapped[str] = mapped_column(String(20))  # NORMAL / WARNING / CRITICAL
+    predicted_fault: Mapped[str | None] = mapped_column(String(40))
+    fault_probs: Mapped[dict[str, float] | None] = mapped_column(JSON)
+    rul_hours: Mapped[float | None]  # RUL 추정(선택, 현재 미사용)
+
+
+class PdmAlert(Base):
+    __tablename__ = "pdm_alert"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    level: Mapped[str] = mapped_column(String(20))
+    message: Mapped[str] = mapped_column(String(200))
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # 근거 특징
+    model_id: Mapped[int | None] = mapped_column(ForeignKey("model_registry.id"))
+    inference_ts: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    maintenance_order_id: Mapped[int | None] = mapped_column(ForeignKey("maintenance_order.id"))
+    status: Mapped[str] = mapped_column(String(20), index=True, default="OPEN")  # OPEN/ACK/CLOSED
+    created_at: Mapped[datetime] = now_col()

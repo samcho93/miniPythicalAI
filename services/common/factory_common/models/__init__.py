@@ -1,3 +1,11 @@
+from factory_common.models.ai import (
+    DatasetVersion,
+    FaultInjectionEvent,
+    FeatureWindow,
+    InferenceResult,
+    ModelRegistry,
+    PdmAlert,
+)
 from factory_common.models.base import AuditLog, Base
 from factory_common.models.erp import (
     Bom,
@@ -22,27 +30,51 @@ from factory_common.models.mes import (
     QualityRecord,
     WorkOrder,
 )
+from factory_common.models.ts import (
+    HYPERTABLES,
+    ImageAsset,
+    PlcTagLog,
+    RobotState,
+    SensorReading,
+    VibrationWindow,
+    VisionDetection,
+    VisionPdmEvent,
+)
 
 __all__ = [
+    "HYPERTABLES",
     "Alarm",
     "AuditLog",
     "Base",
     "Bom",
     "Customer",
+    "DatasetVersion",
     "Equipment",
     "EquipmentStateLog",
+    "FaultInjectionEvent",
+    "FeatureWindow",
+    "ImageAsset",
+    "InferenceResult",
     "Inventory",
     "InventoryTxn",
     "Item",
     "Lot",
     "LotGenealogy",
     "MaintenanceOrder",
+    "ModelRegistry",
+    "PdmAlert",
+    "PlcTagLog",
     "ProductionPlan",
     "ProductionResult",
     "QualityRecord",
+    "RobotState",
     "SalesOrder",
     "SalesOrderLine",
+    "SensorReading",
     "Shipment",
     "ShipmentLine",
+    "VibrationWindow",
+    "VisionDetection",
+    "VisionPdmEvent",
     "WorkOrder",
 ]

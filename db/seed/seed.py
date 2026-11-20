@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from factory_common.db import session_factory
 from factory_common.enums import ItemType, OrderStatus, TxnType
+from factory_common.equipment import DEFAULT_EQUIPMENT
 from factory_common.models import (
     Bom,
     Customer,
@@ -29,13 +30,6 @@ ITEMS = [
 BOMS = [("FG-BOX4", "WP-RECT", 4), ("FG-BOX4", "PK-BOX", 1)]
 OPENING_STOCK = {"WP-RECT": 2000, "PK-BOX": 500}
 CUSTOMERS = [("C-001", "한국대학교 실습센터"), ("C-002", "데모상사")]
-EQUIPMENT = [
-    ("CONV-01", "공급 컨베이어", "CONVEYOR"),
-    ("DELTA-01", "델타 로봇", "DELTA_ROBOT"),
-    ("UR3-01", "UR3 협동로봇", "UR_ROBOT"),
-    ("CAM-A", "카메라 A (공작물 검출)", "CAMERA"),
-    ("CAM-B", "카메라 B (예지보전 비전)", "CAMERA"),
-]
 
 
 def seed(db: Session) -> dict[str, int]:
@@ -85,7 +79,7 @@ def seed(db: Session) -> dict[str, int]:
         customers[code] = customer
     db.flush()
 
-    for code, name, eq_type in EQUIPMENT:
+    for code, name, eq_type in DEFAULT_EQUIPMENT:
         if db.scalar(select(Equipment).where(Equipment.code == code)) is None:
             db.add(Equipment(code=code, name=name, equipment_type=eq_type, line_id=line_id))
             created["equipment"] += 1

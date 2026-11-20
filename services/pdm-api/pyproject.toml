@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdm-api"
+version = "0.1.0"
+description = "예지보전 API (건강도·특징·데이터셋·모델·추론·알람)"
+requires-python = ">=3.11"
+dependencies = ["factory-common", "factory-ai"]
+
+[tool.setuptools.packages.find]
+include = ["pdm_api*"]

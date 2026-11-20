@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, event
@@ -13,7 +14,14 @@ _factory: sessionmaker[Session] | None = None
 def _enable_sqlite_fk(dbapi_conn: Any, _record: Any) -> None:
     cur = dbapi_conn.cursor()
     cur.execute("PRAGMA foreign_keys=ON")
+    cur.execute("PRAGMA journal_mode=WAL")  # 게이트웨이 기록과 API 조회를 동시에
+    cur.execute("PRAGMA synchronous=NORMAL")
     cur.close()
+
+
+def as_utc(dt: datetime) -> datetime:
+    """DB 에서 읽은 시각을 UTC aware 로 맞춥니다(SQLite 는 tz 정보 없이 돌려줌)."""
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 def get_engine() -> Engine:

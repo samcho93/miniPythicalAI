@@ -48,11 +48,35 @@
 `lot`(WORKPIECE) → `lot_genealogy` → `lot`(BOX) → `lot_genealogy` → `lot`(CRATE)
 → `shipment_line.lot_no` → `shipment` → `sales_order`
 
-## 아직 없는 테이블 (해당 단계에서 마이그레이션 추가)
+## 리비전 0002 — 현장·시계열 · AI 계층
 
-| 단계 | 테이블 |
+모델: `factory_common/models/ts.py`, `factory_common/models/ai.py`.
+시계열 테이블은 하이퍼테이블 제약 때문에 대리키 없이 `(ts, …)` 복합 기본키를 씁니다.
+
+### 현장·시계열 (PostgreSQL 에서 하이퍼테이블, 1일 청크, 7일 후 압축, 삭제 정책 없음)
+| 테이블 | 기본키 | 핵심 컬럼 |
+|---|---|---|
+| `plc_tag_log` | ts, tag | line_id, value (변화 시 기록) |
+| `robot_state` | ts, equipment_id | state, safety, joints, tcp, currents, temps |
+| `sensor_reading` | ts, equipment_id, metric | value, unit, cond_speed, cond_running, work_order_no |
+| `vibration_window` | ts, equipment_id | sample_rate_hz, n_samples, rms, object_key(파형 .npy), cond_* |
+| `vision_detection` | ts, track_id | equipment_id(CAM-A), x, y, theta_deg, length, width, confidence, encoder, status |
+| `vision_pdm_event` | ts, equipment_id, target | metrics(JSON), image_asset_id→image_asset |
+| `image_asset` | id | ts, equipment_id(CAM-B), target, object_key |
+
+연속 집계: `sensor_reading_1m`(1분 avg/min/max/n).
+
+### AI 계층
+| 테이블 | 핵심 컬럼 |
 |---|---|
-| 6 | 하이퍼테이블: `plc_tag_log`, `robot_state`, `sensor_reading`, `vibration_window`, `vision_detection`, `vision_pdm_event`, `image_asset`, `fault_injection_event`, `feature_window` |
-| 7 | `dataset_version`, `model_registry`, `inference_result`, `pdm_alert` |
+| `fault_injection_event` | equipment_id, fault_type, severity, started_at, ended_at — **라벨의 출처** |
+| `feature_window` | equipment_id, ts_start, ts_end, features(JSON), cond(JSON), label, fault_event_id→fault_injection_event, n_raw. (equipment_id, ts_start) UQ |
+| `dataset_version` | name(UQ), start_ts, end_ts, equipment_codes, label_rule, n_windows, label_counts |
+| `model_registry` | name+version(UQ), kind(anomaly/classifier), equipment_id, dataset_version_id→dataset_version, feature_names, metrics, threshold, artifact_key, status(CANDIDATE/PRODUCTION/ARCHIVED) |
+| `inference_result` | (ts, equipment_id, model_id) PK, feature_window_id→feature_window, anomaly_score, level, predicted_fault, fault_probs, rul_hours(미사용) |
+| `pdm_alert` | equipment_id, level, message, evidence, model_id, inference_ts, maintenance_order_id→maintenance_order, status(OPEN/ACK/CLOSED) |
 
-TimescaleDB 전용 구문(하이퍼테이블·연속 집계·압축 정책)은 PostgreSQL 일 때만 실행되도록 작성할 예정입니다.
+### 데이터 경로 (단방향 추적)
+`sensor_reading`·`vibration_window`·`vision_pdm_event` → `feature_window`(라벨 ← `fault_injection_event`)
+→ `dataset_version`(기간·설비·라벨 규칙) → `model_registry` → `inference_result`(feature_window_id, model_id)
+→ `pdm_alert`(model_id) → `maintenance_order`.
