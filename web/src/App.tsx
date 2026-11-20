@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { getActor, setActor } from './lib/api';
+import { DEMO } from './lib/demo';
 import { useEmbed, useTheme } from './lib/hooks';
 import { AllPage } from './pages/AllPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -57,6 +58,12 @@ export function App() {
             </button>
           </div>
         </header>
+      )}
+      {DEMO && !embed && (
+        <p className="demo-banner" role="note">
+          ⓘ 정적 데모입니다. 백엔드(ERP·MES·라인 API)가 연결되어 있지 않아 라인 3D 는 브라우저 안의
+          시뮬레이션 데이터로 움직이고, 대시보드·ERP·MES 는 &ldquo;연결 끊김&rdquo;으로 표시됩니다.
+        </p>
       )}
       <main>
         <Suspense fallback={<p className="state">화면을 불러오는 중…</p>}>

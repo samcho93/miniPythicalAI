@@ -7,6 +7,8 @@ export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env };
   const api = env.VITE_API_TARGET ?? 'http://127.0.0.1:8000';
   return {
+    // 하위 경로 배포(GitHub Pages: /miniPythicalAI/)는 VITE_BASE 로 지정합니다.
+    base: env.VITE_BASE ?? '/',
     plugins: [react()],
     server: {
       port: Number(env.VITE_PORT ?? 5173),

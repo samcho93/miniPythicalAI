@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { errorMessage } from './api';
+import { DEMO } from './demo';
 
 /** `?embed=1` 이면 내비게이션·헤더를 숨깁니다(/all 의 iframe 용). */
 export function useEmbed(): boolean {
@@ -11,6 +12,7 @@ export function useEmbed(): boolean {
 
 export function useFlag(name: string, value = '1'): boolean {
   const [params] = useSearchParams();
+  if (name === 'mock' && DEMO) return true; // 정적 데모 빌드는 항상 목 모드
   return params.get(name) === value;
 }
 

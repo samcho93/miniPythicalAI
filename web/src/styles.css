@@ -737,3 +737,13 @@ tbody tr:hover {
     width: 130px;
   }
 }
+
+/* 정적 데모 빌드 안내 띠 (VITE_DEMO=1) */
+.demo-banner {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--border);
+}

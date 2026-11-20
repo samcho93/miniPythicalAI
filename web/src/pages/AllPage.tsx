@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { appUrl, DEMO } from '../lib/demo';
 
 // 각 셀은 독립 iframe(?embed=1). 개별 페이지에 만든 기능이 그대로 반영됩니다.
 const CELLS = [
@@ -11,7 +12,7 @@ const CELLS = [
 export function AllPage() {
   const [zoomed, setZoomed] = useState<string | null>(null);
   // 목(mock) 모드로 열면 라인 셀에도 전달합니다(백엔드 없이 확인할 때).
-  const mock = new URLSearchParams(window.location.search).get('mock') === '1';
+  const mock = DEMO || new URLSearchParams(window.location.search).get('mock') === '1';
   return (
     <div className={zoomed ? 'all-grid zoomed' : 'all-grid'}>
       {CELLS.map((c) => (
@@ -29,7 +30,10 @@ export function AllPage() {
             <span>{c.title}</span>
             <span aria-hidden="true">{zoomed === c.id ? '⤡ 4분할로' : '⤢ 확대'}</span>
           </button>
-          <iframe title={c.title} src={c.id === 'line' && mock ? `${c.src}&mock=1` : c.src} />
+          <iframe
+            title={c.title}
+            src={appUrl(c.id === 'line' && mock ? `${c.src}&mock=1` : c.src)}
+          />
         </section>
       ))}
     </div>
