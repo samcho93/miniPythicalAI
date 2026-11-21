@@ -1,7 +1,7 @@
 // 3D 디지털트윈 장면 (읽기 전용 시각화).
 // 모델 클릭은 상세 패널을 여는 선택만 하며, 로봇을 움직이는 조작은 없습니다(불변 원칙 3).
 import { Html, Line, OrbitControls } from '@react-three/drei';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
 import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader.js';
@@ -9,7 +9,20 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import URDFLoader, { type URDFRobot } from 'urdf-loader';
 import type { Tone } from '../lib/format';
 import { RENDER_DELAY_MS, sampleBuffer, type TimedSnapshot } from './interpolate';
-import { Block, Ctx, Dyn, OpenShell, useTwin, w2t } from './sceneKit';
+import { deltaIk } from './kinematics';
+import {
+  aluMat,
+  CardboardShell,
+  Foot,
+  FrlUnit,
+  GearMotor,
+  IndustrialCamera,
+  makeBeltTexture,
+  PlasticCrate,
+  Profile,
+  RollerConveyor,
+} from './parts';
+import { Block, Ctx, Dyn, useTwin, w2t } from './sceneKit';
 import { toSceneState, type SceneState } from './sceneState';
 import { Workbench } from './Workbench';
 import type { LineConfig, PdmLevel, Vec3 } from './types';
@@ -24,15 +37,15 @@ export interface ViewPreset {
 }
 
 export const VIEW_PRESETS: ViewPreset[] = [
-  { id: 'all', label: '전체', position: [1.55, -2.55, 1.25], target: [0.95, 0.15, -0.2] },
+  { id: 'all', label: '전체', position: [1.45, -2.45, 1.45], target: [0.56, 0.16, -0.22] },
   { id: 'delta', label: '델타 셀', position: [0.42, -0.8, 0.62], target: [0.75, 0.08, 0.2] },
-  { id: 'ur', label: 'UR 셀', position: [1.95, -0.35, 0.75], target: [1.22, 0.38, 0.14] },
-  { id: 'ship', label: '적재·출고', position: [2.3, 0.0, 0.7], target: [1.6, 0.5, 0.1] },
+  { id: 'ur', label: 'UR 셀', position: [1.75, -0.4, 0.8], target: [1.0, 0.4, 0.14] },
+  { id: 'ship', label: '적재·출고', position: [0.3, 1.5, 0.8], target: [0.62, 0.45, 0.06] },
   {
     id: 'panel',
     label: '제어반(PC·PLC)',
-    position: [1.2, -1.3, -0.28],
-    target: [1.2, 0.6, -0.42],
+    position: [0.6, -1.2, -0.28],
+    target: [0.6, 0.6, -0.42],
   },
 ];
 
@@ -104,7 +117,7 @@ function RoomEnv() {
     const pmrem = new THREE.PMREMGenerator(gl);
     const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = env;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = 0.7;
     return () => {
       scene.environment = null;
       env.dispose();
@@ -163,6 +176,7 @@ function DynLink(props: {
   radius: number;
   color: string;
   shadow?: boolean;
+  metal?: boolean;
 }) {
   const ref = useRef<THREE.Mesh>(null);
   const { sceneRef } = useTwin();
@@ -182,7 +196,11 @@ function DynLink(props: {
   return (
     <mesh ref={ref} castShadow={props.shadow}>
       <cylinderGeometry args={[props.radius, props.radius, 1, 12]} />
-      <meshStandardMaterial color={props.color} metalness={0.3} roughness={0.55} />
+      <meshStandardMaterial
+        color={props.color}
+        metalness={props.metal ? 0.75 : 0.3}
+        roughness={props.metal ? 0.3 : 0.55}
+      />
     </mesh>
   );
 }
@@ -192,16 +210,17 @@ function DynBall(props: { at: (s: SceneState) => Vec3; radius: number; color: st
     <Dyn update={(g, s) => g.position.set(...props.at(s))}>
       <mesh>
         <sphereGeometry args={[props.radius, 12, 8]} />
-        <meshStandardMaterial color={props.color} metalness={0.3} roughness={0.5} />
+        <meshStandardMaterial color={props.color} metalness={0.6} roughness={0.3} />
       </mesh>
     </Dyn>
   );
 }
 
-const PIECE_COLOR = '#f1f3f5';
-const BOX_COLOR = '#c08a4a';
+const PIECE_COLOR = '#eef0f2';
+/** 공작물: 밝은 아노다이징 알루미늄 블록 */
+const PIECE_SURFACE = { metalness: 0.35, roughness: 0.4 };
 
-/** 포장박스: children[0] = 껍데기, children[1..] = 슬롯 공작물(슬롯 수만큼) */
+/** 포장박스(골판지): children[0] = 껍데기, children[1..] = 슬롯 공작물(슬롯 수만큼) */
 function PackBox({ filled }: { filled: number }) {
   const { cfg } = useTwin();
   const wp = cfg.workpiece;
@@ -209,16 +228,17 @@ function PackBox({ filled }: { filled: number }) {
   const yaw = (cfg.box.slot_theta_deg * Math.PI) / 180;
   return (
     <>
-      <OpenShell size={cfg.box.size} wall={0.003} color={BOX_COLOR} />
+      <CardboardShell size={cfg.box.size} />
       {cfg.box.slots.map(([dx, dy], i) => (
         <mesh
           key={i}
           visible={i < filled}
           position={[dx, dy, -h / 2 + 0.003 + wp.height / 2]}
           rotation={[0, 0, yaw]}
+          castShadow
         >
           <boxGeometry args={[wp.length, wp.width, wp.height]} />
-          <meshStandardMaterial color={PIECE_COLOR} roughness={0.6} />
+          <meshStandardMaterial color={PIECE_COLOR} {...PIECE_SURFACE} />
         </mesh>
       ))}
     </>
@@ -226,63 +246,148 @@ function PackBox({ filled }: { filled: number }) {
 }
 
 // ------------------------------------------------------------ 컨베이어·공작물
-function useBeltTexture(repeatX: number): THREE.CanvasTexture {
-  return useMemo(() => {
-    const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 64;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#2b3138';
-    g.fillRect(0, 0, 64, 64);
-    g.fillStyle = '#3a424c';
-    g.fillRect(0, 0, 6, 64);
-    g.fillStyle = '#323a43';
-    g.fillRect(32, 0, 3, 64);
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeatX, 1);
-    return tex;
-  }, [repeatX]);
-}
+const BELT_PATTERN_M = 0.12;
 
-const BELT_PATTERN_M = 0.1;
-
-function Conveyor() {
-  const { cfg, sceneRef } = useTwin();
-  const c = cfg.conveyor;
-  const len = c.x_end - c.x_start;
-  const cx = (c.x_start + c.x_end) / 2;
-  const tex = useBeltTexture(len / BELT_PATTERN_M);
+/** 벨트 컨베이어(X 방향): 프로파일 옆판 · 가이드 · 구동/종동 드럼 · 다리 · 기어드 모터 · 엔코더 */
+function BeltConveyor(props: {
+  x0: number;
+  x1: number;
+  y: number;
+  width: number;
+  top: number;
+  travel?: (s: SceneState) => number;
+  motorAt?: 'start' | 'end';
+  motorSide?: -1 | 1; // 모터가 붙는 쪽(−Y / +Y)
+  motorScale?: number;
+  guides?: boolean;
+}) {
+  const { sceneRef } = useTwin();
+  const { x0, x1, y, width, top } = props;
+  const len = x1 - x0;
+  const cx = (x0 + x1) / 2;
+  const tex = useMemo(() => makeBeltTexture(len / BELT_PATTERN_M), [len]);
   useFrame(() => {
     const s = sceneRef.current;
-    if (s) tex.offset.x = -((s.beltTravel / BELT_PATTERN_M) % 1);
+    if (s && props.travel) tex.offset.x = -((props.travel(s) / BELT_PATTERN_M) % 1);
   });
   useEffect(() => () => tex.dispose(), [tex]);
+  const drumR = Math.min(0.025, top * 0.3);
+  const drumZ = top - drumR;
+  const sideW = 0.022;
+  const sideH = Math.min(0.05, top * 0.6);
+  const sideZ = top + 0.004 - sideH / 2;
+  const sideY = width / 2 + sideW / 2 + 0.003;
+  const legH = sideZ - sideH / 2;
+  const motorX = props.motorAt === 'start' ? x0 : x1;
+  const motorSide = props.motorSide ?? -1;
+  const ms = props.motorScale ?? 1;
   return (
     <group>
-      <Block
-        size={[len, c.width + 0.03, c.belt_z - 0.004]}
-        position={[cx, c.y_center, (c.belt_z - 0.004) / 2]}
-        color="#5b6673"
-        shadow
-        receive
-      />
-      <mesh position={[cx, c.y_center, c.belt_z]} receiveShadow>
-        <planeGeometry args={[len, c.width]} />
-        <meshStandardMaterial map={tex} roughness={0.9} />
+      {/* 벨트 윗면(움직임) · 아랫면(리턴) */}
+      <mesh position={[cx, y, top]} receiveShadow>
+        <planeGeometry args={[len, width]} />
+        <meshStandardMaterial map={tex} roughness={0.85} />
       </mesh>
-      {[c.x_start, c.x_end].map((x) => (
-        <mesh key={x} position={[x, c.y_center, c.belt_z - 0.02]}>
-          <cylinderGeometry args={[0.02, 0.02, c.width, 16]} />
-          <meshStandardMaterial color="#8b96a3" metalness={0.5} roughness={0.4} />
-        </mesh>
+      <mesh position={[cx, y, top - 2 * drumR]} rotation={[Math.PI, 0, 0]}>
+        <planeGeometry args={[len, width]} />
+        <meshStandardMaterial color="#23272c" roughness={0.9} />
+      </mesh>
+      {/* 슬라이더 베드 */}
+      <mesh position={[cx, y, top - drumR]}>
+        <boxGeometry args={[len - 2 * drumR, width - 0.004, drumR * 1.6]} />
+        <meshStandardMaterial color="#8e979f" metalness={0.5} roughness={0.5} />
+      </mesh>
+      {/* 드럼 + 감긴 벨트 */}
+      {[x0, x1].map((x) => (
+        <group key={x} position={[x, y, drumZ]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[drumR, drumR, width, 24]} />
+            <meshStandardMaterial color="#23272c" roughness={0.85} />
+          </mesh>
+          <mesh>
+            <cylinderGeometry args={[0.006, 0.006, width + 2 * sideW + 0.02, 10]} />
+            <meshStandardMaterial color="#d6dade" metalness={0.9} roughness={0.2} />
+          </mesh>
+        </group>
       ))}
-      {/* 구동 모터 */}
-      <mesh position={[c.x_end - 0.04, c.y_center - c.width / 2 - 0.06, c.belt_z - 0.03]}>
-        <cylinderGeometry args={[0.03, 0.03, 0.09, 16]} />
-        <meshStandardMaterial color="#3c6ea8" metalness={0.4} roughness={0.5} />
-      </mesh>
+      {/* 옆판 프로파일 · 가이드 */}
+      {[-1, 1].map((k) => (
+        <Profile key={k} size={[len + 0.05, sideW, sideH]} position={[cx, y + k * sideY, sideZ]} />
+      ))}
+      {props.guides &&
+        [-1, 1].map((k) => (
+          <mesh key={k} position={[cx, y + k * (width / 2 - 0.002), top + 0.012]} castShadow>
+            <boxGeometry args={[len - 0.02, 0.005, 0.016]} />
+            <meshStandardMaterial color="#f3f4f0" roughness={0.6} />
+          </mesh>
+        ))}
+      {/* 다리 + 레벨링 풋 + 하부 가로대 */}
+      {legH > 0.03 &&
+        [x0 + 0.06, x1 - 0.06].flatMap((x) =>
+          [-1, 1].map((k) => (
+            <group key={`${x}${k}`}>
+              <Profile
+                size={[0.025, 0.025, legH - 0.018]}
+                position={[x, y + k * sideY, (legH + 0.018) / 2]}
+              />
+              <Foot position={[x, y + k * sideY, 0]} />
+            </group>
+          )),
+        )}
+      {legH > 0.06 &&
+        [x0 + 0.06, x1 - 0.06].map((x) => (
+          <Profile key={x} size={[0.02, 2 * sideY, 0.02]} position={[x, y, 0.04]} />
+        ))}
+      {/* 구동 기어드 모터(출력축 → 드럼) */}
+      {props.motorAt && (
+        <GearMotor
+          position={[motorX, y + motorSide * (sideY + 0.055 * ms), drumZ]}
+          rotationZ={motorSide > 0 ? Math.PI : 0}
+          scale={ms}
+        />
+      )}
+    </group>
+  );
+}
+
+function Conveyor() {
+  const { cfg } = useTwin();
+  const c = cfg.conveyor;
+  const sideY = c.width / 2 + 0.014;
+  return (
+    <group>
+      <BeltConveyor
+        x0={c.x_start}
+        x1={c.x_end}
+        y={c.y_center}
+        width={c.width}
+        top={c.belt_z}
+        travel={(s) => s.beltTravel}
+        motorAt="end"
+        guides
+      />
+      {/* 엔코더(종동 드럼 축) */}
+      <group position={[c.x_start, c.y_center - sideY - 0.02, c.belt_z - 0.025]}>
+        <mesh>
+          <cylinderGeometry args={[0.018, 0.018, 0.03, 20]} />
+          <meshStandardMaterial color="#2b2f34" metalness={0.5} roughness={0.4} />
+        </mesh>
+        <mesh position={[0, -0.018, 0]}>
+          <cylinderGeometry args={[0.012, 0.012, 0.006, 16]} />
+          <meshStandardMaterial color="#c9ced3" metalness={0.8} roughness={0.3} />
+        </mesh>
+      </group>
+      {/* 공급 감지 광전센서(X5) */}
+      <group position={[c.x_start + 0.07, c.y_center - sideY - 0.012, c.belt_z + 0.022]}>
+        <mesh>
+          <boxGeometry args={[0.018, 0.012, 0.03]} />
+          <meshStandardMaterial color="#e7b416" roughness={0.45} />
+        </mesh>
+        <mesh position={[0, 0.0065, 0.004]}>
+          <boxGeometry args={[0.012, 0.001, 0.01]} />
+          <meshStandardMaterial color="#1b1f24" roughness={0.1} />
+        </mesh>
+      </group>
     </group>
   );
 }
@@ -321,7 +426,7 @@ function Pieces() {
       castShadow
     >
       <boxGeometry args={[wp.length, wp.width, wp.height]} />
-      <meshStandardMaterial color="#ffffff" roughness={0.6} />
+      <meshStandardMaterial color="#ffffff" {...PIECE_SURFACE} />
     </instancedMesh>
   );
 }
@@ -345,79 +450,153 @@ function TargetRing() {
 }
 
 // ------------------------------------------------------------ 델타 로봇
+const DELTA_PHI = [0, 1, 2].map((i) => Math.PI / 2 + (i * 2 * Math.PI) / 3);
+const ROD_HALF = 0.016; // 평행 링크 간격의 절반
+
+/** 평행 링크 한 줄: 팔꿈치 · 손목 점을 어깨 축(접선) 방향으로 k 만큼 벌림 */
+const rodEnds =
+  (i: number, k: number) =>
+  (s: SceneState): [Vec3, Vec3] => {
+    const phi = DELTA_PHI[i]!;
+    const tx = -Math.sin(phi) * k;
+    const ty = Math.cos(phi) * k;
+    const a = s.delta.arms[i]!;
+    return [
+      [a.elbow[0] + tx, a.elbow[1] + ty, a.elbow[2]],
+      [a.wrist[0] + tx, a.wrist[1] + ty, a.wrist[2]],
+    ];
+  };
+
+const elbowAxis =
+  (i: number) =>
+  (s: SceneState): [Vec3, Vec3] => [rodEnds(i, ROD_HALF)(s)[0], rodEnds(i, -ROD_HALF)(s)[0]];
+
 function DeltaRobot() {
   const { cfg } = useTwin();
   const d = cfg.delta;
   const wp = cfg.workpiece;
-  const postX = 0.22;
-  const postY = cfg.conveyor.width / 2 + 0.05;
+  const [bx, by, bz] = d.base;
+  const R = d.geometry.base_radius;
+  // 캔틸레버 프레임: 앞(−Y) 기둥 2개 + 위 사각 프레임(박스 라인 위까지). 뒤쪽은 UR 동작 공간이라 비움.
+  const fx = 0.23;
+  const yFront = cfg.conveyor.y_center - cfg.conveyor.width / 2 - 0.06;
+  const yBack = cfg.box.station_pos[1] + cfg.box.size[1] / 2 + 0.03;
+  const zTop = bz + 0.075;
+  const P = 0.03;
+  const shoulders = useMemo(() => deltaIk(d.home, d).arms.map((a) => a.shoulder), [d]);
   return (
     <group>
-      {/* 프레임: 기둥 4개 + 상판 */}
-      {[-1, 1].flatMap((sx) =>
-        [-1, 1].map((sy) => (
-          <Block
-            key={`${sx}${sy}`}
-            size={[0.02, 0.02, d.base[2] + 0.03]}
-            position={[d.base[0] + sx * postX, d.base[1] + sy * postY, (d.base[2] + 0.03) / 2]}
-            color="#7c8794"
+      {[-1, 1].map((k) => (
+        <group key={k}>
+          <Profile
+            size={[P, P, zTop + P / 2]}
+            position={[bx + k * fx, yFront, (zTop + P / 2) / 2]}
           />
-        )),
-      )}
-      <Block
-        size={[postX * 2 + 0.02, postY * 2 + 0.02, 0.015]}
-        position={[d.base[0], d.base[1], d.base[2] + 0.03]}
-        color="#7c8794"
-        shadow
-      />
-      <mesh position={[d.base[0], d.base[1], d.base[2] + 0.005]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry
-          args={[d.geometry.base_radius + 0.02, d.geometry.base_radius + 0.02, 0.03, 24]}
-        />
-        <meshStandardMaterial color="#2f6fb5" metalness={0.4} roughness={0.5} />
-      </mesh>
-      {[0, 1, 2].map((i) => (
-        <group key={i}>
-          <DynLink
-            ends={(s) => [s.delta.arms[i]!.shoulder, s.delta.arms[i]!.elbow]}
-            radius={0.012}
-            color="#2f6fb5"
-            shadow
+          <mesh position={[bx + k * fx, yFront, 0.004]} material={aluMat()} receiveShadow>
+            <boxGeometry args={[0.07, 0.07, 0.008]} />
+          </mesh>
+          <Profile
+            size={[P, yBack - yFront + P, P]}
+            position={[bx + k * fx, (yFront + yBack) / 2, zTop]}
           />
-          <DynLink
-            ends={(s) => [s.delta.arms[i]!.elbow, s.delta.arms[i]!.wrist]}
-            radius={0.005}
-            color="#c9d1da"
-          />
-          <DynBall at={(s) => s.delta.arms[i]!.elbow} radius={0.012} color="#1d4f86" />
+          {/* 모서리 보강(45°) */}
+          <mesh
+            position={[bx + k * fx, yFront + 0.06, zTop - 0.06]}
+            rotation={[Math.PI / 4, 0, 0]}
+            material={aluMat()}
+            castShadow
+          >
+            <boxGeometry args={[0.02, 0.17, 0.02]} />
+          </mesh>
         </group>
       ))}
-      {/* 엔드이펙터 플랫폼 + 흡착 패드 + 진공 표시등 */}
+      {[yFront, yBack].map((y) => (
+        <Profile key={y} size={[2 * fx - P, P, P]} position={[bx, y, zTop]} />
+      ))}
+      {/* 장착판 + 로봇 몸체(육각 하우징) */}
+      <mesh position={[bx, by, zTop - P / 2 - 0.006]} material={aluMat()} castShadow>
+        <boxGeometry args={[2 * fx - P, 0.26, 0.012]} />
+      </mesh>
+      <mesh position={[bx, by, bz + 0.03]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[R + 0.035, R + 0.045, 0.05, 6]} />
+        <meshStandardMaterial color="#e8eaec" metalness={0.15} roughness={0.4} />
+      </mesh>
+      <mesh position={[bx, by, bz + 0.003]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[R + 0.046, R + 0.046, 0.006, 6]} />
+        <meshStandardMaterial color="#2f6fb5" metalness={0.3} roughness={0.45} />
+      </mesh>
+      {/* 서보 모터 + 감속기(어깨 축 = 접선 방향) */}
+      {shoulders.map((sh, i) => (
+        <group key={i} position={sh} rotation={[0, 0, DELTA_PHI[i]!]}>
+          {/* 감속기 하우징(축 = 로컬 Y = 접선) */}
+          <mesh>
+            <cylinderGeometry args={[0.02, 0.02, 0.034, 18]} />
+            <meshStandardMaterial color="#9aa3ac" metalness={0.7} roughness={0.3} />
+          </mesh>
+          {/* 서보 모터(축 방향으로 붙음) */}
+          <mesh position={[0, 0.045, 0]} castShadow>
+            <boxGeometry args={[0.036, 0.056, 0.036]} />
+            <meshStandardMaterial color="#25292e" metalness={0.4} roughness={0.45} />
+          </mesh>
+          <mesh position={[0, 0.078, 0]}>
+            <boxGeometry args={[0.026, 0.012, 0.026]} />
+            <meshStandardMaterial color="#14171a" roughness={0.6} />
+          </mesh>
+        </group>
+      ))}
+      {[0, 1, 2].map((i) => (
+        <group key={i}>
+          {/* 상완(알루미늄 주물) */}
+          <DynLink
+            ends={(s) => [s.delta.arms[i]!.shoulder, s.delta.arms[i]!.elbow]}
+            radius={0.011}
+            color="#e3e6e9"
+            metal
+            shadow
+          />
+          {/* 팔꿈치 가로 축 */}
+          <DynLink ends={elbowAxis(i)} radius={0.005} color="#c0c6cc" metal />
+          {/* 평행 링크(카본 로드 2개) + 볼 조인트 */}
+          {[ROD_HALF, -ROD_HALF].map((k) => (
+            <group key={k}>
+              <DynLink ends={rodEnds(i, k)} radius={0.0035} color="#1c1e21" shadow />
+              <DynBall at={(s) => rodEnds(i, k)(s)[0]} radius={0.0055} color="#c9ced3" />
+              <DynBall at={(s) => rodEnds(i, k)(s)[1]} radius={0.0055} color="#c9ced3" />
+            </group>
+          ))}
+        </group>
+      ))}
+      {/* 엔드이펙터: 플랫폼 + 진공 이젝터 + 벨로즈 패드 + 진공 표시등(children[0]) */}
       <Dyn
         update={(g, s) => {
           g.position.set(...s.delta.effector);
-          const lamp = g.children[2] as THREE.Mesh | undefined;
+          const lamp = g.children[0] as THREE.Mesh | undefined;
           if (lamp) lamp.visible = s.delta.vacuumOn;
         }}
       >
-        <mesh position={[0, 0, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry
-            args={[
-              d.geometry.effector_radius + 0.008,
-              d.geometry.effector_radius + 0.008,
-              0.012,
-              20,
-            ]}
-          />
-          <meshStandardMaterial color="#444d58" metalness={0.4} roughness={0.5} />
+        <mesh position={[0.016, 0.0, 0.04]}>
+          <sphereGeometry args={[0.005, 10, 8]} />
+          <meshBasicMaterial color="#35e06f" />
         </mesh>
-        <mesh position={[0, 0, 0.007]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.006, 0.011, 0.014, 12]} />
-          <meshStandardMaterial color="#1b1f24" roughness={0.9} />
+        <mesh position={[0, 0, 0.022]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <cylinderGeometry
+            args={[d.geometry.effector_radius + 0.012, d.geometry.effector_radius + 0.012, 0.01, 6]}
+          />
+          <meshStandardMaterial color="#d9dde1" metalness={0.6} roughness={0.3} />
         </mesh>
         <mesh position={[0, 0, 0.034]}>
-          <sphereGeometry args={[0.009, 12, 8]} />
-          <meshBasicMaterial color="#35e06f" />
+          <boxGeometry args={[0.018, 0.014, 0.014]} />
+          <meshStandardMaterial color="#2a83d6" roughness={0.45} />
+        </mesh>
+        {[0.0135, 0.009].map((z, i) => (
+          <mesh key={z} position={[0, 0, z]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.0085 - i * 0.001, 0.007 + i * 0.002, 0.005, 14]} />
+            <meshStandardMaterial color="#2a2d31" roughness={0.85} />
+          </mesh>
+        ))}
+        <mesh position={[0, 0, 0.003]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.008, 0.011, 0.006, 16]} />
+          <meshStandardMaterial color="#17191c" roughness={0.9} />
         </mesh>
       </Dyn>
       {/* 들고 있는 공작물 */}
@@ -430,9 +609,9 @@ function DeltaRobot() {
           }
         }}
       >
-        <mesh>
+        <mesh castShadow>
           <boxGeometry args={[wp.length, wp.width, wp.height]} />
-          <meshStandardMaterial color={PIECE_COLOR} roughness={0.6} />
+          <meshStandardMaterial color={PIECE_COLOR} {...PIECE_SURFACE} />
         </mesh>
       </Dyn>
     </group>
@@ -443,19 +622,38 @@ function DeltaRobot() {
 function BoxFlow() {
   const { cfg } = useTwin();
   const b = cfg.box;
-  const x0 = b.infeed_pos[0] - b.size[0] / 2 - 0.02;
-  const x1 = b.ur_pick_pos[0] + b.size[0] / 2 + 0.02;
+  const x0 = b.infeed_pos[0] - b.size[0] / 2 - 0.03;
+  const x1 = b.ur_pick_pos[0] + b.size[0] / 2 + 0.03;
   const slots = cfg.box.slots.length;
+  const stopper: Vec3 = [
+    b.station_pos[0] + b.size[0] / 2 + 0.012,
+    b.station_pos[1] + b.size[1] / 2 + 0.045,
+    b.stand_z + 0.02,
+  ];
   return (
     <group>
-      {/* 박스 이송 레일 */}
-      <Block
-        size={[x1 - x0, b.size[1] + 0.03, b.stand_z]}
-        position={[(x0 + x1) / 2, b.station_pos[1], b.stand_z / 2]}
-        color="#6b7683"
-        shadow
-        receive
+      {/* 박스 이송 컨베이어(인덱스 이송) */}
+      <BeltConveyor
+        x0={x0}
+        x1={x1}
+        y={b.station_pos[1]}
+        width={b.size[1] + 0.02}
+        top={b.stand_z}
+        motorAt="start"
+        motorSide={1}
+        motorScale={0.8}
       />
+      {/* 적재 위치 스토퍼(공압 실린더) */}
+      <group position={stopper}>
+        <mesh castShadow>
+          <boxGeometry args={[0.02, 0.05, 0.02]} />
+          <meshStandardMaterial color="#d9dde1" metalness={0.6} roughness={0.3} />
+        </mesh>
+        <mesh position={[0, -0.035, 0]}>
+          <cylinderGeometry args={[0.004, 0.004, 0.025, 10]} />
+          <meshStandardMaterial color="#e6e9ec" metalness={0.9} roughness={0.2} />
+        </mesh>
+      </group>
       {/* 대기 중인 빈 박스(공급부 표현) */}
       <Dyn
         update={(g, s) => {
@@ -525,7 +723,13 @@ function loadRosDae(
         const src = (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[];
         const mats = src.map((m) => {
           const color = (m as THREE.MeshPhongMaterial).color ?? new THREE.Color('#b3b3b3');
-          return new THREE.MeshStandardMaterial({ color, metalness: 0.2, roughness: 0.42 });
+          // 밝은 회색 = 알루미늄 도장 링크, 진한 색 = 관절 캡(무광 플라스틱)
+          const bright = color.r + color.g + color.b > 1.6;
+          return new THREE.MeshStandardMaterial({
+            color,
+            metalness: bright ? 0.35 : 0.05,
+            roughness: bright ? 0.32 : 0.55,
+          });
         });
         o.material = Array.isArray(o.material) ? mats : mats[0]!;
         o.castShadow = true;
@@ -535,6 +739,46 @@ function loadRosDae(
     },
     undefined,
     (err) => done(new THREE.Object3D(), err instanceof Error ? err : new Error(String(err))),
+  );
+}
+
+/** 툴 플랜지(wrist_3_link, +Z = 툴 방향)에 붙는 진공 그리퍼: 어댑터 + 브래킷 + 벨로즈 컵 2개 */
+function UrGripper() {
+  const { cfg } = useTwin();
+  const L = cfg.ur.tool_length;
+  return (
+    <group>
+      <mesh position={[0, 0, 0.006]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[0.02, 0.02, 0.012, 24]} />
+        <meshStandardMaterial color="#2b3036" metalness={0.6} roughness={0.35} />
+      </mesh>
+      <mesh position={[0, 0, 0.016]} castShadow>
+        <boxGeometry args={[0.1, 0.032, 0.008]} />
+        <meshStandardMaterial color="#d3d8dc" metalness={0.7} roughness={0.3} />
+      </mesh>
+      <mesh position={[0, 0.02, 0.012]}>
+        <boxGeometry args={[0.026, 0.012, 0.014]} />
+        <meshStandardMaterial color="#2a83d6" roughness={0.45} />
+      </mesh>
+      {[-0.035, 0.035].map((x) => (
+        <group key={x} position={[x, 0, 0]}>
+          <mesh position={[0, 0, 0.026]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.004, 0.004, 0.012, 10]} />
+            <meshStandardMaterial color="#c9ced3" metalness={0.85} roughness={0.25} />
+          </mesh>
+          {[0.035, 0.041].map((z) => (
+            <mesh key={z} position={[0, 0, z]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.009, 0.007, 0.005, 16]} />
+              <meshStandardMaterial color="#2a2d31" roughness={0.85} />
+            </mesh>
+          ))}
+          <mesh position={[0, 0, L - 0.003]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.013, 0.008, 0.006, 18]} />
+            <meshStandardMaterial color="#17191c" roughness={0.9} />
+          </mesh>
+        </group>
+      ))}
+    </group>
   );
 }
 
@@ -587,12 +831,41 @@ function UrUrdfRobot({ url, safety }: { url: string; safety: string }) {
   });
   if (!robot || failed) return <UrPrimitive safety={safety} />;
   const yaw = (cfg.ur.base_yaw_deg * Math.PI) / 180;
+  const flange = robot.links['wrist_3_link'];
   return (
     <group>
+      <UrMount />
       <group position={cfg.ur.base} rotation={[0, 0, yaw]}>
         <primitive object={robot} />
       </group>
+      {flange && createPortal(<UrGripper />, flange)}
       <UrHeldBox />
+    </group>
+  );
+}
+
+/** 로봇 설치판(앵커 볼트 4개) */
+function UrMount() {
+  const { cfg } = useTwin();
+  const [x, y] = cfg.ur.base;
+  return (
+    <group position={[x, y, 0]}>
+      <mesh position={[0, 0, 0.002]} receiveShadow>
+        <boxGeometry args={[0.17, 0.17, 0.004]} />
+        <meshStandardMaterial color="#8b939b" metalness={0.8} roughness={0.35} />
+      </mesh>
+      {[-1, 1].flatMap((i) =>
+        [-1, 1].map((j) => (
+          <mesh
+            key={`${i}${j}`}
+            position={[i * 0.068, j * 0.068, 0.007]}
+            rotation={[Math.PI / 2, 0, 0]}
+          >
+            <cylinderGeometry args={[0.0075, 0.0075, 0.006, 6]} />
+            <meshStandardMaterial color="#d0d4d8" metalness={0.9} roughness={0.25} />
+          </mesh>
+        )),
+      )}
     </group>
   );
 }
@@ -656,35 +929,100 @@ function UrPrimitive({ safety }: { safety: string }) {
   );
 }
 
+/** UR 티치 팬던트(물리 장비 표현, 거치대 위). 화면은 정적 그림이며 조작 기능은 없습니다. */
+function TeachPendant() {
+  const { cfg } = useTwin();
+  const [, x1] = cfg.workbench.x_range;
+  const [, y1] = cfg.workbench.y_range;
+  const pos: Vec3 = [Math.min(x1 - 0.13, cfg.ur.base[0] + 0.1), y1 - 0.1, 0];
+  const tex = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 160;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#e9edf1';
+    g.fillRect(0, 0, 256, 160);
+    g.fillStyle = '#1f4e79';
+    g.fillRect(0, 0, 256, 22);
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 13px sans-serif';
+    g.fillText('PROGRAM  box_loading.urp', 8, 15);
+    g.fillStyle = '#c9d3dc';
+    g.fillRect(8, 32, 110, 118);
+    g.fillStyle = '#5b6b7a';
+    for (let i = 0; i < 6; i++) g.fillRect(14, 40 + i * 18, 60 + ((i * 37) % 40), 8);
+    for (let i = 0; i < 6; i++) {
+      g.fillStyle = '#b8c3cd';
+      g.fillRect(130, 36 + i * 19, 116, 10);
+      g.fillStyle = '#2f80c8';
+      g.fillRect(130, 36 + i * 19, 30 + ((i * 53) % 80), 10);
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }, []);
+  useEffect(() => () => tex.dispose(), [tex]);
+  return (
+    <group position={pos}>
+      {/* 거치대 */}
+      <mesh position={[0, 0.02, 0.03]} rotation={[-0.35, 0, 0]} material={aluMat()} castShadow>
+        <boxGeometry args={[0.2, 0.012, 0.06]} />
+      </mesh>
+      <mesh position={[0, 0.0, 0.003]} material={aluMat()}>
+        <boxGeometry args={[0.2, 0.07, 0.006]} />
+      </mesh>
+      {/* 본체 */}
+      <group position={[0, -0.005, 0.085]} rotation={[-0.35 + Math.PI / 2, 0, 0]}>
+        <mesh castShadow>
+          <boxGeometry args={[0.24, 0.17, 0.03]} />
+          <meshStandardMaterial color="#2a2e33" roughness={0.55} />
+        </mesh>
+        <mesh position={[-0.012, 0.0, 0.0155]}>
+          <planeGeometry args={[0.18, 0.125]} />
+          <meshBasicMaterial map={tex} toneMapped={false} />
+        </mesh>
+        {/* 비상정지 */}
+        <mesh position={[0.098, 0.055, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.014, 0.012, 0.012, 20]} />
+          <meshStandardMaterial color="#d61f1f" roughness={0.35} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 // ------------------------------------------------------------ 적재함·출고부
 function CrateArea() {
   const { cfg } = useTwin();
   const c = cfg.crate;
   const slots = cfg.box.slots.length;
-  const x0 = c.pos[0] - c.size[0] / 2 - 0.03;
-  const x1 = c.ship_to[0] + c.size[0] / 2 + 0.03;
+  const lo = Math.min(c.pos[0], c.ship_to[0]) - c.size[0] / 2 - 0.03;
+  const hi = Math.max(c.pos[0], c.ship_to[0]) + c.size[0] / 2 + 0.03;
+  const dir = Math.sign(c.ship_to[0] - c.pos[0]) || 1;
+  const fullRef = useRef<HTMLDivElement>(null);
   return (
     <group>
       {/* 출고 롤러 컨베이어 */}
-      <Block
-        size={[x1 - x0, c.size[1] + 0.05, 0.008]}
-        position={[(x0 + x1) / 2, c.pos[1], 0.004]}
-        color="#4f7f5a"
-        receive
-      />
-      {Array.from({ length: 9 }, (_, i) => (
-        <mesh key={i} position={[x0 + ((i + 0.5) * (x1 - x0)) / 9, c.pos[1], 0.008]}>
-          <cylinderGeometry args={[0.006, 0.006, c.size[1] + 0.04, 8]} />
-          <meshStandardMaterial color="#a9b4bf" metalness={0.5} roughness={0.4} />
-        </mesh>
-      ))}
+      <RollerConveyor from={lo} to={hi} y={c.pos[1]} width={c.size[1] + 0.02} top={0.008} />
+      {/* 출고 끝 스토퍼 + 만재 감지 센서(X10) */}
+      <mesh
+        position={[dir > 0 ? hi - 0.005 : lo + 0.005, c.pos[1], 0.03]}
+        material={aluMat()}
+        castShadow
+      >
+        <boxGeometry args={[0.01, c.size[1] + 0.06, 0.06]} />
+      </mesh>
+      <mesh position={[c.pos[0], c.pos[1] + c.size[1] / 2 + 0.035, 0.05]}>
+        <boxGeometry args={[0.018, 0.012, 0.03]} />
+        <meshStandardMaterial color="#e7b416" roughness={0.45} />
+      </mesh>
       <Dyn
         update={(g, s) => {
           g.visible = s.crate.visible;
           g.position.set(s.crate.pos[0], s.crate.pos[1], c.size[2] / 2 + 0.008);
         }}
       >
-        <OpenShell size={c.size} wall={0.006} color="#3f6fb0" opacity={0.45} />
+        <PlasticCrate size={c.size} />
       </Dyn>
       {Array.from({ length: cfg.CRATE_CAPACITY }, (_, i) => (
         <Dyn
@@ -698,22 +1036,28 @@ function CrateArea() {
           <PackBox filled={slots} />
         </Dyn>
       ))}
-      {/* 만재 표시(색 + 문자) */}
+      {/* 만재 표시(색 + 문자). HTML 라벨은 부모 visible 을 따르지 않아 직접 숨깁니다. */}
       <Dyn
         update={(g, s) => {
-          g.visible = s.crate.visible && s.crate.full;
+          const on = s.crate.visible && s.crate.full;
+          g.visible = on;
           g.position.set(s.crate.pos[0], s.crate.pos[1], c.size[2] + 0.07);
+          if (fullRef.current) fullRef.current.style.display = on ? '' : 'none';
         }}
       >
         <Html center zIndexRange={[4, 0]}>
-          <div className="label3d tone-warn">■ 만재 · 출고</div>
+          <div ref={fullRef} className="label3d tone-warn" style={{ display: 'none' }}>
+            ■ 만재 · 출고
+          </div>
         </Html>
       </Dyn>
     </group>
   );
 }
 
-// ------------------------------------------------------------ 카메라 마커
+// ------------------------------------------------------------ 카메라
+const CAM_DOWN = new THREE.Vector3(0, 0, -1);
+
 function CameraMarkers({ selected }: { selected: string | null }) {
   const { cfg } = useTwin();
   const a = cfg.camera_a;
@@ -732,14 +1076,37 @@ function CameraMarkers({ selected }: { selected: string | null }) {
     cfg.conveyor.y_center - cfg.conveyor.width / 2,
     cfg.conveyor.belt_z,
   ];
+  const bQuat = useMemo(() => {
+    const d = new THREE.Vector3(
+      bTarget[0] - b.position[0],
+      bTarget[1] - b.position[1],
+      bTarget[2] - b.position[2],
+    ).normalize();
+    return new THREE.Quaternion().setFromUnitVectors(CAM_DOWN, d);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [b.position, bTarget[0], bTarget[1], bTarget[2]]);
+  // 카메라 A 거치대: 컨베이어 옆(−Y) 기둥 + 위 가로 암
+  const postY = cfg.conveyor.y_center - cfg.conveyor.width / 2 - 0.08;
+  const armZ = a.position[2] + 0.11;
   return (
     <group>
-      <Block size={[0.05, 0.04, 0.04]} position={a.position} color={onA ? '#1f6feb' : '#20262d'} />
-      <Block
-        size={[0.012, 0.012, 0.25]}
-        position={[a.position[0], a.position[1], a.position[2] + 0.14]}
-        color="#7c8794"
+      <Profile
+        size={[0.03, 0.03, armZ + 0.015]}
+        position={[a.position[0], postY, (armZ + 0.015) / 2]}
       />
+      <mesh position={[a.position[0], postY, 0.004]} material={aluMat()}>
+        <boxGeometry args={[0.07, 0.07, 0.008]} />
+      </mesh>
+      <Profile
+        size={[0.03, a.position[1] - postY + 0.03, 0.03]}
+        position={[a.position[0], (a.position[1] + postY) / 2, armZ]}
+      />
+      <mesh position={[a.position[0], a.position[1], armZ - 0.03]} material={aluMat()}>
+        <boxGeometry args={[0.04, 0.006, 0.05]} />
+      </mesh>
+      <group position={[a.position[0], a.position[1], a.position[2] - 0.035]}>
+        <IndustrialCamera highlight={onA} light />
+      </group>
       <Line
         points={[...corners, corners[0]!]}
         color={onA ? '#1f6feb' : '#5aa2ff'}
@@ -748,25 +1115,30 @@ function CameraMarkers({ selected }: { selected: string | null }) {
       {corners.map((c, i) => (
         <Line
           key={i}
-          points={[a.position, c]}
+          points={[[a.position[0], a.position[1], a.position[2] - 0.035], c]}
           color={onA ? '#1f6feb' : '#5aa2ff'}
           lineWidth={onA ? 1.5 : 0.6}
           transparent
-          opacity={onA ? 0.9 : 0.35}
+          opacity={onA ? 0.9 : 0.25}
         />
       ))}
-      <Block size={[0.04, 0.05, 0.04]} position={b.position} color={onB ? '#1f6feb' : '#20262d'} />
-      <Block
-        size={[0.012, 0.012, b.position[2]]}
-        position={[b.position[0], b.position[1] - 0.03, b.position[2] / 2]}
-        color="#7c8794"
+      {/* 카메라 B(예지보전): 기둥 + 각도 브래킷 */}
+      <Profile
+        size={[0.025, 0.025, b.position[2] + 0.02]}
+        position={[b.position[0], b.position[1] - 0.04, (b.position[2] + 0.02) / 2]}
       />
+      <mesh position={[b.position[0], b.position[1] - 0.04, 0.004]} material={aluMat()}>
+        <boxGeometry args={[0.06, 0.06, 0.008]} />
+      </mesh>
+      <group position={b.position} quaternion={bQuat}>
+        <IndustrialCamera highlight={onB} />
+      </group>
       <Line
         points={[b.position, bTarget]}
         color={onB ? '#1f6feb' : '#5aa2ff'}
         lineWidth={onB ? 2 : 0.8}
         transparent
-        opacity={onB ? 0.9 : 0.4}
+        opacity={onB ? 0.9 : 0.3}
       />
     </group>
   );
@@ -831,14 +1203,10 @@ export function equipmentZones(cfg: LineConfig): Zone[] {
 
 const AIR_POS: Vec3 = [0.2, 0.36, 0.09];
 
-function AirUnit() {
+function AirUnit({ selected }: { selected: boolean }) {
   return (
-    <group>
-      <mesh position={AIR_POS} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.04, 0.04, 0.16, 16]} />
-        <meshStandardMaterial color="#b8862b" metalness={0.5} roughness={0.4} />
-      </mesh>
-      <Block size={[0.1, 0.1, 0.01]} position={[AIR_POS[0], AIR_POS[1], 0.005]} color="#4a5562" />
+    <group position={[AIR_POS[0], AIR_POS[1], 0]}>
+      <FrlUnit highlight={selected} />
     </group>
   );
 }
@@ -940,20 +1308,23 @@ export function TwinScene(props: TwinSceneProps) {
         />
         {!low && <RoomEnv />}
         <color attach="background" args={['#eef1f4']} />
-        <hemisphereLight args={['#ffffff', '#8792a0', low ? 1.1 : 0.6]} />
+        <hemisphereLight args={['#ffffff', '#8792a0', low ? 1.1 : 0.5]} />
+        {/* 주광(천장 조명 방향, 그림자) + 반대편 보조광 */}
         <directionalLight
-          position={[2.4, 3.4, 1.6]}
-          intensity={1.5}
+          position={[2.0, 3.6, 1.8]}
+          intensity={1.6}
           castShadow={!low}
           shadow-mapSize={[2048, 2048]}
-          shadow-bias={-0.0004}
-          shadow-camera-left={-2.2}
-          shadow-camera-right={2.2}
-          shadow-camera-top={2.2}
-          shadow-camera-bottom={-2.2}
+          shadow-bias={-0.0003}
+          shadow-normalBias={0.015}
+          shadow-camera-left={-2}
+          shadow-camera-right={2}
+          shadow-camera-top={2}
+          shadow-camera-bottom={-2}
           shadow-camera-near={0.5}
           shadow-camera-far={8}
         />
+        {!low && <directionalLight position={[-2.2, 2.0, -2.4]} intensity={0.35} />}
         {/* 월드 좌표계(+Z 위)를 three(+Y 위)로 돌려 놓습니다. 이 그룹 안은 line.yaml 좌표 그대로. */}
         <group rotation={[-Math.PI / 2, 0, 0]}>
           <Workbench />
@@ -965,7 +1336,8 @@ export function TwinScene(props: TwinSceneProps) {
           <UrRobot safety={props.urSafety} />
           <CrateArea />
           <CameraMarkers selected={props.selected} />
-          <AirUnit />
+          <AirUnit selected={props.selected === 'AIR-01'} />
+          {!low && <TeachPendant />}
           {zones.map((z) => (
             <EquipmentZone
               key={z.code}

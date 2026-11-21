@@ -5,6 +5,7 @@ import { Html } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { floorTex, mergeParts, Profile } from './parts';
 import { Block, useTwin } from './sceneKit';
 import type { SceneState } from './sceneState';
 import type { Vec3 } from './types';
@@ -12,15 +13,6 @@ import type { Vec3 } from './types';
 const ALU = { color: '#c3c9cf', metalness: 0.65, roughness: 0.32 };
 const PROFILE = 0.045;
 const TOP_T = 0.03;
-
-function Alu(props: { size: Vec3; position: Vec3 }) {
-  return (
-    <mesh position={props.position} castShadow receiveShadow>
-      <boxGeometry args={props.size} />
-      <meshStandardMaterial {...ALU} />
-    </mesh>
-  );
-}
 
 /** 슬롯 상판 텍스처(홈 간격 40 mm, 길이 방향 = X) */
 function useSlotTexture(lenX: number, lenY: number): THREE.CanvasTexture {
@@ -139,14 +131,14 @@ function Frame() {
       </mesh>
       {/* 기둥 · 가로대(위 · 아래) */}
       {posts.map(([x, y], i) => (
-        <Alu key={i} size={[p, p, postH]} position={[x, y, zBot + postH / 2]} />
+        <Profile key={i} size={[p, p, postH]} position={[x, y, zBot + postH / 2]} />
       ))}
       {[zTop - p / 2, zBot + p / 2].map((z) => (
         <group key={z}>
-          <Alu size={[lx, p, p]} position={[cx, y0 + p / 2, z]} />
-          <Alu size={[lx, p, p]} position={[cx, y1 - p / 2, z]} />
-          <Alu size={[p, ly, p]} position={[x0 + p / 2, cy, z]} />
-          <Alu size={[p, ly, p]} position={[x1 - p / 2, cy, z]} />
+          <Profile size={[lx, p, p]} position={[cx, y0 + p / 2, z]} />
+          <Profile size={[lx, p, p]} position={[cx, y1 - p / 2, z]} />
+          <Profile size={[p, ly, p]} position={[x0 + p / 2, cy, z]} />
+          <Profile size={[p, ly, p]} position={[x1 - p / 2, cy, z]} />
         </group>
       ))}
       {/* 바닥판 */}
@@ -184,21 +176,57 @@ function Frame() {
           </mesh>
         </group>
       ))}
-      {/* 바닥 */}
+      {/* 바닥(에폭시) + 작업 구역 안전선(황색) */}
       <mesh position={[cx, cy, -h - 0.002]} receiveShadow>
         <boxGeometry args={[7, 5, 0.004]} />
-        <meshStandardMaterial color="#e4e7ea" roughness={0.95} />
+        <meshStandardMaterial map={floorTex()} roughness={0.55} metalness={0.05} />
       </mesh>
-      <gridHelper
-        args={[7, 35, '#c9cfd5', '#d5dade']}
-        position={[cx, cy, -h + 0.001]}
-        rotation={[Math.PI / 2, 0, 0]}
-      />
+      {(
+        [
+          [
+            [lx + 0.9, 0.05],
+            [cx, y0 - 0.45],
+          ],
+          [
+            [lx + 0.9, 0.05],
+            [cx, y1 + 0.45],
+          ],
+          [
+            [0.05, ly + 0.9],
+            [x0 - 0.45, cy],
+          ],
+          [
+            [0.05, ly + 0.9],
+            [x1 + 0.45, cy],
+          ],
+        ] as const
+      ).map(([[sx, sy], [px, py]], i) => (
+        <mesh key={i} position={[px, py, -h + 0.0005]}>
+          <planeGeometry args={[sx, sy]} />
+          <meshStandardMaterial color="#f0c419" roughness={0.6} />
+        </mesh>
+      ))}
     </group>
   );
 }
 
 // ------------------------------------------------------------ 캐비닛 안: PC · PLC
+/** 캐비닛 안 라벨: 상판에 가려지므로 시점이 상판보다 낮을 때만 표시(HTML 라벨은 3D 가림이 없음) */
+function CabinetLabel({ position, text }: { position: Vec3; text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFrame(({ camera }) => {
+    // three 좌표 y = 월드 z(상판 윗면 = 0)
+    if (ref.current) ref.current.style.display = camera.position.y < 0.02 ? '' : 'none';
+  });
+  return (
+    <Html position={position} center zIndexRange={[3, 0]}>
+      <div ref={ref} className="label3d" style={{ display: 'none' }}>
+        {text}
+      </div>
+    </Html>
+  );
+}
+
 function MiniPC({ position }: { position: Vec3 }) {
   return (
     <group position={position}>
@@ -213,9 +241,7 @@ function MiniPC({ position }: { position: Vec3 }) {
         position={[-0.103, -0.14, 0.38]}
         box={[0.002, 0.01, 0.01]}
       />
-      <Html position={[0, 0, 0.5]} center zIndexRange={[3, 0]}>
-        <div className="label3d">PC (엣지 게이트웨이 · 웹 서버)</div>
-      </Html>
+      <CabinetLabel position={[0, 0, 0.5]} text="PC (엣지 게이트웨이 · 웹 서버)" />
     </group>
   );
 }
@@ -232,30 +258,44 @@ function PlcPanel({ position }: { position: Vec3 }) {
     { w: 0.028, color: '#30363d', kind: 'eth' },
   ];
   const total = mods.reduce((a, m) => a + m.w + 0.002, 0);
-  let x = -total / 2;
+  const centers = mods.reduce<number[]>((acc, m, i) => {
+    const prev = i === 0 ? -total / 2 : acc[i - 1]! + mods[i - 1]!.w / 2 + 0.002;
+    acc.push(prev + m.w / 2);
+    return acc;
+  }, []);
   const running = (s: SceneState) => s.line.state === 'RUNNING';
+  // 움직이지 않는 부품(뒤판 · 덕트 · 레일 · 모듈 몸체 · 차단기 · 단자대)은 한 형상으로 병합
+  const body = useMemo(() => {
+    const parts: { geo: THREE.BufferGeometry; pos: Vec3; color: string }[] = [];
+    const add = (size: Vec3, pos: Vec3, color: string) =>
+      parts.push({ geo: new THREE.BoxGeometry(...size), pos, color });
+    add([0.62, 0.006, 0.5], [0, 0.003, 0], '#aab2ba');
+    for (const z of [0.2, -0.2]) add([0.58, 0.04, 0.04], [0, -0.02, z], '#8f979f');
+    add([0.5, 0.008, 0.035], [0, -0.004, 0.04], '#b5bcc3');
+    mods.forEach((m, i) => {
+      const cx = centers[i]!;
+      add([m.w, 0.11, 0.1], [cx, -0.055, 0.04], m.color);
+      add([m.w * 0.85, 0.002, 0.022], [cx, -0.111, 0.07], '#20262c');
+      if (m.kind === 'eth') add([0.014, 0.004, 0.012], [cx, -0.112, 0.03], '#3a3f45');
+    });
+    for (const bx of [-0.24, -0.21, -0.18]) add([0.026, 0.07, 0.08], [bx, -0.035, -0.1], '#f2f3f4');
+    for (let k = 0; k < 16; k++)
+      add([0.01, 0.04, 0.05], [-0.1 + k * 0.011, -0.02, -0.1], k % 4 === 3 ? '#e1b12c' : '#b9bfc5');
+    return mergeParts(parts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => () => body.dispose(), [body]);
   return (
     // 뒤판(XZ 평면)에 붙어 −Y(앞)을 바라봄
     <group position={position} scale={1.35}>
-      <Block size={[0.62, 0.006, 0.5]} position={[0, 0.003, 0]} color="#aab2ba" />
-      {/* 배선 덕트(위 · 아래) */}
-      {[0.2, -0.2].map((z) => (
-        <Block key={z} size={[0.58, 0.04, 0.04]} position={[0, -0.02, z]} color="#8f979f" />
-      ))}
-      {/* DIN 레일 + PLC 베이스 */}
-      <Block size={[0.5, 0.008, 0.035]} position={[0, -0.004, 0.04]} color="#b5bcc3" />
+      <mesh geometry={body} castShadow receiveShadow>
+        <meshStandardMaterial vertexColors roughness={0.6} metalness={0.15} />
+      </mesh>
       {mods.map((m, i) => {
-        const cx = x + m.w / 2;
-        x += m.w + 0.002;
+        const cx = centers[i]!;
         const front = -0.06;
         return (
           <group key={i} position={[cx, 0, 0.04]}>
-            <Block size={[m.w, 0.11, 0.1]} position={[0, -0.055, 0]} color={m.color} shadow />
-            <Block
-              size={[m.w * 0.85, 0.002, 0.022]}
-              position={[0, front - 0.051, 0.03]}
-              color="#20262c"
-            />
             {m.kind === 'psu' && (
               <Lamp
                 on={() => true}
@@ -326,31 +366,10 @@ function PlcPanel({ position }: { position: Vec3 }) {
                   box={[0.004, 0.002, 0.003]}
                 />
               ))}
-            {m.kind === 'eth' && (
-              <Block
-                size={[0.014, 0.004, 0.012]}
-                position={[0, front - 0.052, -0.01]}
-                color="#3a3f45"
-              />
-            )}
           </group>
         );
       })}
-      {/* 차단기 · 단자대 */}
-      {[-0.24, -0.21, -0.18].map((bx) => (
-        <Block key={bx} size={[0.026, 0.07, 0.08]} position={[bx, -0.035, -0.1]} color="#f2f3f4" />
-      ))}
-      {Array.from({ length: 16 }, (_, k) => (
-        <Block
-          key={k}
-          size={[0.01, 0.04, 0.05]}
-          position={[-0.1 + k * 0.011, -0.02, -0.1]}
-          color={k % 4 === 3 ? '#e1b12c' : '#b9bfc5'}
-        />
-      ))}
-      <Html position={[0, -0.08, 0.27]} center zIndexRange={[3, 0]}>
-        <div className="label3d">PLC 제어반 (MELSEC · 기종 미정)</div>
-      </Html>
+      <CabinetLabel position={[0, -0.08, 0.27]} text="PLC 제어반 (MELSEC · 기종 미정)" />
     </group>
   );
 }
@@ -518,10 +537,10 @@ export function Workbench() {
     <group>
       <Frame />
       <MiniPC position={[x0 + 0.25, y0 + 0.4, zShelf]} />
-      <PlcPanel position={[(x0 + x1) / 2 + 0.5, y1 - PROFILE - 0.01, -h / 2 + 0.02]} />
+      <PlcPanel position={[(x0 + x1) / 2 + 0.22, y1 - PROFILE - 0.01, -h / 2 + 0.02]} />
       <OperationPanel position={[x0 + 0.2, y0 + 0.12, 0]} />
       <StackLight position={[x0 + 0.08, y1 - 0.1, 0]} />
-      <HmiMonitor position={[x1 - 0.55, y0 + 0.12, 0]} yaw={0.25} />
+      <HmiMonitor position={[x1 - 0.2, y0 + 0.13, 0]} yaw={0.3} />
     </group>
   );
 }

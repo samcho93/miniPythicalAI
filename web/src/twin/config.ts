@@ -58,7 +58,7 @@ export const DEFAULT_LINE_CONFIG: LineConfig = {
   },
   ur: {
     equipment_code: 'UR3-01',
-    base: [1.2, 0.45, 0.0],
+    base: [1.1, 0.48, 0.0],
     base_yaw_deg: 0,
     tool_length: 0.05,
     dh: { d1: 0.1519, a2: -0.24365, a3: -0.21325, d4: 0.11235, d5: 0.08535, d6: 0.0819 },
@@ -67,12 +67,12 @@ export const DEFAULT_LINE_CONFIG: LineConfig = {
   },
   crate: {
     size: [0.2, 0.13, 0.24],
-    pos: [1.45, 0.5],
+    pos: [0.78, 0.55],
     floor_z: 0.01,
-    ship_to: [1.95, 0.5],
+    ship_to: [0.22, 0.55],
     ship_time_s: 3.0,
   },
-  workbench: { x_range: [-0.2, 2.12], y_range: [-0.48, 0.8], height: 0.85 },
+  workbench: { x_range: [-0.2, 1.35], y_range: [-0.48, 0.8], height: 0.85 },
   models: {
     ur3: 'models/ur3/ur3.urdf',
     delta: null,
