@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LINE_CONFIG as cfg, mergeLineConfig } from './config';
 import {
   interpolateSnapshots,
+  RENDER_DELAY_MS,
   pushSnapshot,
   sampleBuffer,
   type TimedSnapshot,
@@ -168,6 +169,50 @@ describe('보간', () => {
     expect(m.ur.joints[0]).toBeCloseTo(a.ur.joints[0]! + 0.05);
     expect(m.conveyor.encoder).toBeCloseTo(a.conveyor.encoder + 50);
     expect(interpolateSnapshots(a, b, 0)).toBe(a);
+  });
+
+  it('박스 교체가 끝나는 순간 만재 박스가 거꾸로 미끄러지지 않는다', () => {
+    const leaving: LineSnapshot = {
+      ...sample,
+      box: { ...sample.box, station_state: 'LEAVING', station_x: cfg.box.ur_pick_pos[0] },
+    };
+    const filled: LineSnapshot = {
+      ...sample,
+      box: {
+        ...sample.box,
+        station_state: 'FILLING',
+        station_x: cfg.box.station_pos[0],
+        ur_pick_present: true,
+      },
+    };
+    for (const t of [0.25, 0.5, 0.9])
+      expect(interpolateSnapshots(leaving, filled, t).box.station_x).toBe(cfg.box.ur_pick_pos[0]);
+  });
+
+  it('10Hz 스냅샷을 60fps 로 보간해도 이송 중 박스는 앞으로만 움직인다', () => {
+    const line = new MockLine(cfg, 3);
+    const buffer: TimedSnapshot[] = [];
+    let lastX: number | null = null;
+    let backward = 0;
+    let leavingFrames = 0;
+    for (let ms = 0; ms < 120_000; ms += 1000 / 60) {
+      if (Math.floor(ms / 100) !== Math.floor((ms - 1000 / 60) / 100)) {
+        line.step(0.1);
+        pushSnapshot(buffer, { t: ms, snap: line.snapshot() });
+      }
+      const snap = sampleBuffer(buffer, ms - RENDER_DELAY_MS);
+      if (!snap) continue;
+      const scene = toSceneState(snap, cfg);
+      if (scene.stationBox.leaving) {
+        leavingFrames++;
+        if (lastX !== null && scene.stationBox.pos[0] < lastX - 1e-9) backward++;
+        lastX = scene.stationBox.pos[0];
+      } else {
+        lastX = null;
+      }
+    }
+    expect(leavingFrames).toBeGreaterThan(100);
+    expect(backward).toBe(0);
   });
 
   it('버퍼에서 렌더 시각의 스냅샷을 고른다', () => {

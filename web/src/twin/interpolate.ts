@@ -39,7 +39,12 @@ export function interpolateSnapshots(
       y: lerp(a.delta.y, b.delta.y, t),
       z: lerp(a.delta.z, b.delta.z, t),
     },
-    box: { ...a.box, station_x: lerp(a.box.station_x, b.box.station_x, t) },
+    // 박스 교체가 끝나는 순간(LEAVING → FILLING)에는 station_x 가 UR 픽 위치에서 적재 위치로 되돌아가므로
+    // 보간하면 만재 박스가 거꾸로 미끄러져 보입니다. 상태가 같을 때만 보간합니다.
+    box:
+      a.box.station_state === b.box.station_state
+        ? { ...a.box, station_x: lerp(a.box.station_x, b.box.station_x, t) }
+        : a.box,
     ur: { ...a.ur, joints: a.ur.joints.map((q, i) => lerp(q, b.ur.joints[i] ?? q, t)) },
     // 새 적재함이 들어오는 순간(SHIPPING → EMPTY)에는 위치를 보간하지 않습니다.
     crate:
