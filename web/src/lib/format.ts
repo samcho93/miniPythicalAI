@@ -26,7 +26,7 @@ const STATUS: Record<string, StatusMeta> = {
   PARTIALLY_SHIPPED: { label: '부분 출고', icon: '◑', tone: 'warn' },
   SHIPPED: { label: '출고 완료', icon: '✔', tone: 'ok' },
   DRAFT: { label: '작성', icon: '✎', tone: 'idle' },
-  RELEASED: { label: 'MES 전송됨', icon: '➜', tone: 'info' },
+  RELEASED: { label: '생산 지시됨', icon: '➜', tone: 'info' },
   COMPLETED: { label: '완료', icon: '✔', tone: 'ok' },
   PENDING: { label: '출고 대기', icon: '◔', tone: 'warn' },
   CONFIRMED: { label: '확정', icon: '✔', tone: 'ok' },
@@ -52,6 +52,13 @@ const STATUS: Record<string, StatusMeta> = {
   EMPTY: { label: '비어 있음', icon: '○', tone: 'idle' },
   LOADING: { label: '적재 중', icon: '▶', tone: 'ok' },
   SHIPPING: { label: '출고 중', icon: '➜', tone: 'info' },
+  // 설비
+  CHANGEOVER: { label: '품목 전환', icon: '⇄', tone: 'warn' },
+  OFF: { label: '사용 안 함', icon: '⏻', tone: 'idle' },
+  // 구매 · 계획서
+  PARTIAL: { label: '부분 입고', icon: '◑', tone: 'warn' },
+  RECEIVED: { label: '입고 완료', icon: '✔', tone: 'ok' },
+  CANCELLED: { label: '취소', icon: '■', tone: 'idle' },
 };
 
 export function statusMeta(code: string | null | undefined): StatusMeta {
@@ -63,7 +70,7 @@ const LABELS: Record<string, string> = {
   RAW: '원자재',
   PACKAGING: '포장재',
   FINISHED: '완제품',
-  RECEIPT: '생산 입고',
+  RECEIPT: '입고',
   ISSUE: '자재 출고',
   SHIPMENT: '고객 출고',
   ADJUST: '재고 조정',

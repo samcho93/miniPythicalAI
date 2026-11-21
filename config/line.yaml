@@ -115,11 +115,15 @@ maintenance_sim:         # 무작위 유지보수 포인트(시뮬레이터 전�
 
 pdm:
   feature_window_s: 5.0
+  auto_train: true               # 운영 모델이 없는 설비는 정상 데이터가 모이면 자동 학습 · 운영 등록
+  auto_train_min_windows: 120    # 정상 윈도우 수(120 × 5초 = 10분)
+  auto_train_check_s: 60
   warn_consecutive: 3            # 임계 초과가 연속 n회면 주의
   critical_consecutive: 12       # 연속 n회면 위험
 
 reporting:
-  auto_start_work_order: true    # RUNNING 작업오더가 없으면 가장 오래된 대기 오더를 시작
+  auto_start_work_order: true    # 설비에 진행 중 작업지시가 없으면 대기열(배정 → 미배정) 다음 것을 시작
+  follow_work_orders: true       # 계획 따라 운전: 작업지시 시작 시 설비 기동, 할 일이 없으면 정지(대기)
   auto_ship: true                # 적재함 출고 시 ERP 출고까지 자동 확정
 
 workbench:               # MPS 실습 작업대: 상판 윗면 = 월드 z 0, 아래 유리 캐비닛에 PC · PLC(제어반)

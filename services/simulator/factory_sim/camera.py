@@ -51,10 +51,25 @@ def _vignette(h: int, w: int, strength: float) -> FloatImg:
     return (1.0 - strength * np.clip(r2, 0, 1.6) / 1.6).astype(np.float32)
 
 
+_NOISE_BANK: dict[tuple[int, ...], FloatImg] = {}
+
+
+def _unit_noise(shape: tuple[int, ...], rng: np.random.Generator) -> FloatImg:
+    """표준정규 잡음: 미리 만든 몇 장 중 하나를 무작위로 골라 행 방향으로 굴림.
+
+    매 프레임 새로 만드는 것보다 수 배 빠릅니다(설비 4대 실시간 시뮬레이션)."""
+    bank = _NOISE_BANK.get(shape)
+    if bank is None:
+        bank = np.random.default_rng(20261122).standard_normal((4, *shape), dtype=np.float32)
+        _NOISE_BANK[shape] = bank
+    k = int(rng.integers(0, len(bank)))
+    return np.roll(bank[k], int(rng.integers(0, shape[0])), axis=0)
+
+
 def _sensor_noise(img: FloatImg, rng: np.random.Generator, read: float = 2.2) -> FloatImg:
     """산탄 잡음(밝기에 비례) + 읽기 잡음."""
-    shot = rng.normal(0, 1, img.shape).astype(np.float32) * np.sqrt(np.clip(img, 0, None) * 0.08)
-    return img + shot + rng.normal(0, read, img.shape).astype(np.float32)
+    shot = _unit_noise(img.shape, rng) * np.sqrt(np.clip(img, 0, None) * 0.08)
+    return img + shot + _unit_noise(img.shape, rng) * np.float32(read)
 
 
 def _rect_points(cx: float, cy: float, length: float, width: float, theta: float) -> NDArray[Any]:

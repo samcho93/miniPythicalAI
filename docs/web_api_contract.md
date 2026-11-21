@@ -43,7 +43,10 @@ ERP·MES 는 OpenAPI(`/api/erp/docs`, `/api/mes/docs`) 가 기준입니다. 이 
 | POST | `/sim/faults` | `{"fault_type": ..., "severity": 0.0~1.0, "duration_s": null\|초}` → 201 이벤트. fault_type: `imbalance` `bearing` `belt` (CONV-01), `vacuum_leak` `pad_contamination` (DELTA-01) |
 | DELETE | `/sim/faults/{id}` | 고장 종료 → 200 이벤트 |
 | GET | `/sim/io` | `{"estop": true, "door": true, "air": true, "ur_protective": false}` (가상 스위치 상태, true = 정상) |
-| POST | `/sim/io` | `{"signal": "estop"\|"door"\|"air"\|"ur_protective", "value": bool}` 가상 하드웨어 스위치 조작(실습용) |
+| POST | `/sim/io` | `{"signal": "estop"\|"door"\|"air"\|"ur_protective", "value": bool, "cell": n}` 가상 하드웨어 스위치 조작(실습용, 감사 로그). 3D 조작반의 비상정지 버튼도 이 입력을 바꿈 |
+| POST | `/sim/faults/random` | `{"cell": n\|null, "target": "CONV"\|"DELTA"\|null, "blind": true, "window_s": [5, 120]}` → 202 `{request_id, blind, cell\|null, message}`. 유형 · 강도 · 진행 속도 · 발생 시각은 서버가 시드 없는 난수(`SystemRandom`)로 정함 |
+| GET | `/sim/faults/pending` | `{"count": n}` 예약 대기 수(설비 · 내용 비공개) |
+| POST | `/sim/faults/{id}/reveal` | 블라인드 고장 내용 공개(감사 로그). 블라인드 고장은 해소 · 공개 전까지 `fault_type`/`severity`/`ramp_s` 가 null |
 
 ## 3. 예지보전 `/api/pdm`
 
@@ -61,7 +64,29 @@ ERP·MES 는 OpenAPI(`/api/erp/docs`, `/api/mes/docs`) 가 기준입니다. 이 
 | POST | `/api/pdm/models/train` | `{"dataset_version_id": 1}` → 설비별 모델 학습·등록, `[모델]` 반환(수 초 소요) |
 | POST | `/api/pdm/models/{id}/promote` | 운영 모델로 지정 |
 
-## 4. 대시보드
+### 예지보전 DB · AI 분석 (`pdm_api/explorer.py`)
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/pdm/overview?days=7&cell=` | 날짜 × 설비 요약 `days[{date, equipment_code, windows, scored, score_mean, score_max, over, alerts, faults, maintenance, labels}]`, `trend{code: [{ts, score}]}` |
+| GET | `/api/pdm/db/tables` | 테이블별 단계(원시 → 특징 → 라벨 → 데이터셋 → 모델 → 추론 → 알람 → 조치) · 행 수 · 기간 |
+| GET | `/api/pdm/db/{table}?equipment_code=&frm=&to=&limit=` | 행 보기(최대 500) |
+| GET | `/api/pdm/export/features.csv?equipment_code=&frm=&to=` | 학습용 표(시각 · 설비 · 운전조건 · 특징 · label · fault_event_id), UTF-8 BOM |
+| POST | `/api/pdm/analysis` | `{"hours": 24, "cell": n\|null, "equipment_code": null, "note": null}` → 진단 기록(`PdmDiagnosis`: summary, overall NORMAL/WATCH/WARNING/CRITICAL, findings[], healthy[], data_notes, next_steps[]). 입력에 고장 라벨 없음 |
+| GET | `/api/pdm/analysis` · `/{id}` | 기록 목록 / 상세(입력 컨텍스트 포함) |
+| PATCH | `/api/pdm/analysis/{id}` | `{"note": "..."}` 점검 메모 기록 |
+
+## 4. AI 에이전트 `/api/ai` (`factory_app/ai.py`)
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/ai/status` | `{provider: anthropic\|rules, model, source: file\|env\|null, key_registered, key_masked, encryption}` — 원문 키는 절대 돌려주지 않음 |
+| POST | `/api/ai/key` | `{"content": "<키 파일 내용>", "label": "파일명"}` 키 한 줄 / `ANTHROPIC_API_KEY=…` / `{"api_key": "…"}`. 이 PC 에 하나, Windows DPAPI 암호화(`data/ai_key.bin`, 커밋 금지) |
+| DELETE | `/api/ai/key` | 키 삭제 |
+| POST | `/api/ai/chat` | `{"channel": "ERP"\|"MES"\|"PLAN", "message": "...", "conversation_id": n\|null}` → `{conversation_id, reply, provider, tools[], schedule\|null}`. 도구로 ERP · MES · 라인 API 조회. 쓰기 도구는 PLAN 의 계획서 초안 작성 · 배정 재계산뿐(확정 · 생산 시작은 사람) |
+| GET | `/api/ai/conversations?channel=` · `/{id}` · DELETE | 대화 기록(`ai_conversation`) |
+
+## 5. 대시보드
 
 `GET /api/dashboard/summary` →
 

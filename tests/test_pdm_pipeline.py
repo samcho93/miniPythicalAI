@@ -28,7 +28,7 @@ def test_fault_injection_to_alert_to_maintenance(plant: Plant) -> None:
                            json={"dataset_version_id": ds.json()["id"]})
     assert models.status_code == 201, models.text
     anomaly = {m["equipment_code"]: m for m in models.json() if m["kind"] == "anomaly"}
-    assert set(anomaly) == {"CONV-01", "DELTA-01"}
+    assert set(anomaly) == {"CONV-01", "DELTA-01", "CONV-02", "DELTA-02"}  # 설비 2대(기본)
     assert all(m["status"] == "PRODUCTION" for m in anomaly.values())
     assert anomaly["CONV-01"]["metrics"]["false_positive_rate"] <= 0.1
 

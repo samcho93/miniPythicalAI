@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Card, ConfirmDialog, ErrorNote, Field, ToneBadge } from '../components/ui';
-import { del, errorMessage, get, post, put } from '../lib/api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Badge, Card, ConfirmDialog, ErrorNote, ToneBadge } from '../components/ui';
+import { get, post, put } from '../lib/api';
 import { fmtNum, fmtTime, label, statusMeta } from '../lib/format';
+import { DEMO } from '../lib/demo';
 import { useAction, useEmbed, useFlag, usePageVisible } from '../lib/hooks';
 import {
   cellConfig,
@@ -21,6 +23,7 @@ import {
   type EquipmentLabel,
   type SceneCell,
 } from '../twin/Scene';
+import type { PanelAction } from '../twin/sceneKit';
 import { equipmentLevel } from '../twin/sceneState';
 import { CAM_H, CAM_W, drawCameraA, drawCameraB } from '../twin/syntheticCamera';
 import type { LineConfig, LineSnapshot, PdmLevel, SensorValue } from '../twin/types';
@@ -343,172 +346,6 @@ function JointRow(props: { i: number; q: number; cur?: number; temp?: number }) 
         {fmtNum(props.temp, 1)} °C
       </dd>
     </>
-  );
-}
-
-// ---------------------------------------------------------------- 시뮬레이터
-interface Fault {
-  id: number;
-  equipment_code: string;
-  fault_type: string | null;
-  severity: number | null;
-  started_at: string;
-  ended_at: string | null;
-  source?: string;
-  ramp_s?: number | null;
-}
-const FAULT_TYPES = ['imbalance', 'bearing', 'belt', 'vacuum_leak', 'pad_contamination'];
-const IO_SIGNALS = [
-  { id: 'estop', okText: '비상정지 버튼: 정상', badText: '비상정지 버튼: 눌림' },
-  { id: 'door', okText: '안전 도어: 닫힘', badText: '안전 도어: 열림' },
-  { id: 'air', okText: '에어 공급: 정상', badText: '에어 공급: 차단' },
-  { id: 'ur_protective', okText: 'UR 보호정지: 없음', badText: 'UR 보호정지: 발생' },
-];
-
-function SimPanel({ cell }: { cell: number }) {
-  const faults = useQuery({
-    queryKey: ['sim-faults'],
-    queryFn: () => get<Fault[]>('/sim/faults'),
-    refetchInterval: 3000,
-  });
-  const io = useQuery({
-    queryKey: ['sim-io', cell],
-    queryFn: () => get<Record<string, boolean>>(`/sim/io?cell=${cell}`),
-    refetchInterval: 3000,
-  });
-  const plan = useQuery({
-    queryKey: ['sim-maintenance-plan', cell],
-    queryFn: () =>
-      get<{ enabled: boolean; next_in_s: number | null; generated: number }>(
-        `/sim/maintenance-plan?cell=${cell}`,
-      ),
-    refetchInterval: 5000,
-  });
-  const [form, setForm] = useState({ fault_type: 'bearing', severity: 0.6, duration_s: 120 });
-  const inject = useAction(
-    (f: typeof form) =>
-      post('/sim/faults', { ...f, cell, duration_s: f.duration_s > 0 ? f.duration_s : null }),
-    ['sim-faults'],
-  );
-  const end = useAction((id: number) => del(`/sim/faults/${id}`), ['sim-faults']);
-  const setIo = useAction(
-    (a: { signal: string; value: boolean }) => post('/sim/io', { ...a, cell }),
-    ['sim-io'],
-  );
-  const mine = (f: Fault) => parseCode(f.equipment_code)?.cell === cell;
-  const active = (faults.data ?? []).filter((f) => !f.ended_at && mine(f));
-  // ur_protective 만 true 가 "발생"이고, 나머지는 true 가 "정상"입니다.
-  const isOk = (id: string, v: boolean) => (id === 'ur_protective' ? !v : v);
-
-  return (
-    <Card title={`시뮬레이터 (실습용) · 설비 #${cell}`}>
-      {faults.isError && !faults.data ? (
-        <p className="state state-error">⚠ 연결 끊김 — {errorMessage(faults.error)}</p>
-      ) : (
-        <>
-          <form
-            className="form-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              inject.run(form);
-            }}
-          >
-            <Field label="고장 유형">
-              <select
-                value={form.fault_type}
-                onChange={(e) => setForm({ ...form, fault_type: e.target.value })}
-              >
-                {FAULT_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {label(t)}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={`강도 ${form.severity.toFixed(1)}`}>
-              <input
-                type="range"
-                min={0.1}
-                max={1}
-                step={0.1}
-                value={form.severity}
-                onChange={(e) => setForm({ ...form, severity: Number(e.target.value) })}
-              />
-            </Field>
-            <Field label="지속(초, 0=계속)">
-              <input
-                type="number"
-                min={0}
-                style={{ width: 80 }}
-                value={form.duration_s}
-                onChange={(e) => setForm({ ...form, duration_s: Number(e.target.value) })}
-              />
-            </Field>
-            <button className="btn-primary" disabled={inject.pending}>
-              고장 주입
-            </button>
-          </form>
-          <ErrorNote message={inject.error ?? end.error ?? setIo.error} />
-          {plan.data && (
-            <p className="muted small" data-testid="maintenance-plan">
-              무작위 유지보수 포인트:{' '}
-              {plan.data.enabled
-                ? `켜짐 · 지금까지 ${plan.data.generated}건 · 다음 발생 ${
-                    plan.data.next_in_s === null
-                      ? '-'
-                      : `약 ${Math.ceil(plan.data.next_in_s / 60)}분 후`
-                  } (정비 오더를 완료하면 해당 설비 열화가 해소됩니다)`
-                : '꺼짐 (config/line.yaml maintenance_sim.enabled)'}
-            </p>
-          )}
-          {active.length === 0 ? (
-            <p className="state small">주입 중인 고장 없음</p>
-          ) : (
-            <ul className="list">
-              {active.map((f) => (
-                <li key={f.id}>
-                  <ToneBadge tone="warn" icon="▲">
-                    {f.fault_type ? label(f.fault_type) : '비공개 고장'}
-                  </ToneBadge>
-                  <span className="grow small">
-                    {f.source === 'scheduled' ? '무작위 열화 · ' : ''}
-                    {f.equipment_code} · 강도 {f.severity === null ? '?' : f.severity.toFixed(1)}
-                    {f.ramp_s ? `(${Math.round(f.ramp_s / 60)}분에 걸쳐)` : ''} ·{' '}
-                    {fmtTime(f.started_at)}
-                  </span>
-                  <button type="button" className="btn-sm" onClick={() => end.run(f.id)}>
-                    종료
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <h3 style={{ margin: '10px 0 6px' }}>가상 스위치</h3>
-          <div className="cmd-row">
-            {IO_SIGNALS.map((sig) => {
-              const v = io.data?.[sig.id];
-              if (v === undefined) return null;
-              const ok = isOk(sig.id, v);
-              return (
-                <button
-                  key={sig.id}
-                  type="button"
-                  className="btn-sm"
-                  aria-pressed={!ok}
-                  disabled={setIo.pending}
-                  onClick={() => setIo.run({ signal: sig.id, value: !v })}
-                >
-                  {ok ? `✔ ${sig.okText}` : `✖ ${sig.badText}`}
-                </button>
-              );
-            })}
-          </div>
-          <p className="muted small">
-            시뮬레이터 안의 가상 하드웨어 스위치입니다. 실제 장비 모드에는 이 패널이 없습니다.
-          </p>
-        </>
-      )}
-    </Card>
   );
 }
 
@@ -854,6 +691,135 @@ function CellBar(props: {
   );
 }
 
+// ---------------------------------------------------------------- 3D 조작반
+const PANEL_TEXT: Record<Exclude<PanelAction, 'estop'>, { label: string; text: string }> = {
+  start: { label: '기동', text: '조작반 기동 버튼: 라인 자동운전을 시작합니다.' },
+  stop: { label: '정지', text: '조작반 정지 버튼: 라인 자동운전을 정지합니다.' },
+  reset: { label: '리셋', text: '조작반 리셋 버튼: 이상 상태를 리셋합니다.' },
+};
+
+/** 3D 조작반 버튼 클릭 → 확인 → 상위 명령(감사 로그). 비상정지는 시뮬레이터 가상 입력만. */
+function PanelDialog(props: {
+  req: { cell: number; action: PanelAction } | null;
+  snap: LineSnapshot | null;
+  mock: boolean;
+  onClose: () => void;
+}) {
+  const { req, snap } = props;
+  const [done, setDone] = useState<string | null>(null);
+  const cmd = useAction(
+    (a: { command: string; cell: number }) =>
+      post<{ command: string; cells: number[]; audit_id: number }>('/api/line/commands', {
+        command: a.command,
+        confirm: true,
+        cell: a.cell,
+      }),
+    [],
+    (r) =>
+      setDone(`설비 #${r.cells.join(', #')} ${r.command} 명령 접수 (감사 로그 #${r.audit_id})`),
+  );
+  const io = useAction(
+    (a: { value: boolean; cell: number }) =>
+      post('/sim/io', { signal: 'estop', value: a.value, cell: a.cell }),
+    ['sim-io'],
+    () => setDone('비상정지 입력을 바꿨습니다(시뮬레이터 · 감사 로그).'),
+  );
+  if (!req) {
+    return done || cmd.error || io.error ? (
+      <div className="twin-toast" role="status">
+        {done && !cmd.error && !io.error ? `✔ ${done}` : null}
+        <ErrorNote message={cmd.error ?? io.error} />
+        <button
+          type="button"
+          className="btn-sm"
+          onClick={() => {
+            setDone(null);
+            cmd.reset();
+            io.reset();
+          }}
+        >
+          닫기
+        </button>
+      </div>
+    ) : null;
+  }
+  const real = snap?.hw_mode === 'real';
+  const close = props.onClose;
+  if (props.mock) {
+    return (
+      <ConfirmDialog open title="조작반" confirmLabel="확인" onCancel={close} onConfirm={close}>
+        <p>목(mock) 모드에서는 명령을 보내지 않습니다.</p>
+      </ConfirmDialog>
+    );
+  }
+  if (req.action === 'estop') {
+    const pressed = snap ? !snap.line.interlocks.estop_ok : false;
+    if (real) {
+      return (
+        <ConfirmDialog
+          open
+          danger
+          title={`설비 #${req.cell} 비상정지`}
+          confirmLabel="정지 명령 전송"
+          onCancel={close}
+          onConfirm={() => {
+            cmd.run({ command: 'stop', cell: req.cell });
+            close();
+          }}
+        >
+          <p>
+            실제 장비의 비상정지는 현장 버튼(하드와이어 안전 회로)으로만 누르고 해제합니다. 웹은
+            안전 회로를 대신하거나 해제할 수 없습니다.
+          </p>
+          <p>
+            대신 소프트웨어 정지 명령을 보낼 수 있습니다. 위급하면 현장 비상정지 버튼을 누르세요.
+          </p>
+        </ConfirmDialog>
+      );
+    }
+    return (
+      <ConfirmDialog
+        open
+        danger={!pressed}
+        title={`설비 #${req.cell} 비상정지 ${pressed ? '해제' : '누름'} (시뮬레이터)`}
+        confirmLabel={pressed ? '당겨서 해제' : '비상정지'}
+        onCancel={close}
+        onConfirm={() => {
+          io.run({ value: pressed, cell: req.cell });
+          close();
+        }}
+      >
+        <p>
+          {pressed
+            ? '눌린 비상정지 버튼을 당겨서 복귀합니다. 라인은 이상(ERROR) 상태로 남으며, 원인을 확인한 뒤 리셋 · 기동해야 합니다.'
+            : '시뮬레이터의 비상정지 입력(X0)을 끊습니다. PLC 로직이 라인 · 로봇을 즉시 정지합니다.'}
+        </p>
+      </ConfirmDialog>
+    );
+  }
+  const t = PANEL_TEXT[req.action];
+  return (
+    <ConfirmDialog
+      open
+      danger={req.action === 'stop'}
+      title={`설비 #${req.cell} 조작반: ${t.label} 명령을 보낼까요?`}
+      confirmLabel={`${t.label} 전송`}
+      onCancel={close}
+      onConfirm={() => {
+        cmd.run({ command: req.action, cell: req.cell });
+        close();
+      }}
+    >
+      <p>{t.text}</p>
+      {real && (
+        <p className="state-error">
+          ⚠ 실제 장비 모드입니다. 장비 주변에 사람이 없는지 확인한 뒤 전송하세요.
+        </p>
+      )}
+    </ConfirmDialog>
+  );
+}
+
 // ---------------------------------------------------------------- 페이지
 export default function LinePage() {
   const embed = useEmbed();
@@ -881,6 +847,10 @@ export default function LinePage() {
   const [focus, setFocus] = useState(1);
   const focusNo = cellSnaps.some((c) => (c.cell_no ?? 1) === focus) ? focus : 1;
   const snap = cellSnaps.find((c) => (c.cell_no ?? 1) === focusNo) ?? null;
+  const [panel, setPanel] = useState<{ cell: number; action: PanelAction } | null>(null);
+  const onPanel = useCallback((cell: number, action: PanelAction) => {
+    setPanel({ cell, action });
+  }, []);
 
   // 설비 수 → 자동 배치(설비 번호 순)
   const cellNos = useMemo(
@@ -963,6 +933,14 @@ export default function LinePage() {
               presetToken={token}
               low={low}
               active={visible}
+              cameraMode={mock || DEMO ? 'synthetic' : 'stream'}
+              onPanel={onPanel}
+            />
+            <PanelDialog
+              req={panel}
+              snap={panel ? (cellSnaps.find((c) => c.cell_no === panel.cell) ?? null) : null}
+              mock={mock}
+              onClose={() => setPanel(null)}
             />
             <div className="twin-overlay top-left" role="group" aria-label="시점 프리셋">
               {VIEW_PRESETS.map((p) => (
@@ -1043,7 +1021,12 @@ export default function LinePage() {
             </p>
           </Card>
         )}
-        {snap?.hw_mode === 'sim' && !mock && <SimPanel cell={focusNo} />}
+        {snap?.hw_mode === 'sim' && !mock && (
+          <p className="small muted">
+            가상 고장 · 가상 하드웨어 스위치는 <Link to="/fault-sim">가상 고장 시뮬레이터</Link>{' '}
+            메뉴에서 설비별로 지정합니다.
+          </p>
+        )}
       </aside>
     </div>
   );

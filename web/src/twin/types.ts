@@ -59,6 +59,8 @@ export interface UrState {
   safety: 'NORMAL' | 'PROTECTIVE_STOP' | 'EMERGENCY_STOP' | 'UNKNOWN';
   busy: boolean;
   holding_box: boolean;
+  /** 2지 그리퍼 상태(없거나 UNKNOWN 이면 holding_box 로 대신) */
+  gripper?: 'OPEN' | 'CLOSING' | 'CLOSED' | 'OPENING' | 'UNKNOWN';
   joint_currents: number[];
   joint_temps: number[];
 }

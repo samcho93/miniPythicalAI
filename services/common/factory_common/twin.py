@@ -102,6 +102,8 @@ class UrState(BaseModel):
     safety: Literal["NORMAL", "PROTECTIVE_STOP", "EMERGENCY_STOP", "UNKNOWN"] = "NORMAL"
     busy: bool = False
     holding_box: bool = False
+    # 2지 그리퍼(열린 트레이 파지). 실장비는 그리퍼 I/O 확정 전까지 UNKNOWN(화면은 holding_box 로 대신 표시)
+    gripper: Literal["OPEN", "CLOSING", "CLOSED", "OPENING", "UNKNOWN"] = "UNKNOWN"
     joint_currents: list[float] = Field(default_factory=lambda: [0.0] * 6)
     joint_temps: list[float] = Field(default_factory=lambda: [0.0] * 6)
 

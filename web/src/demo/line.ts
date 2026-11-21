@@ -1,5 +1,5 @@
 // 정적 데모(VITE_DEMO=1)의 공용 라인.
-// 모든 탭 · /all 의 iframe 이 같은 시작 시각(localStorage)에서 같은 시드로 같은 간격만큼 진행하므로
+// 모든 탭 · 2분할 화면의 iframe 이 같은 시작 시각(localStorage)에서 같은 시드로 같은 간격만큼 진행하므로
 // 어느 화면에서 보더라도 라인 상태(카운터 · 출고 수)가 같습니다. 3D 화면과 데모 백엔드가 이 인스턴스를 함께 씁니다.
 import { DEFAULT_LINE_CONFIG } from '../twin/config';
 import { MockLine } from '../twin/mockSource';

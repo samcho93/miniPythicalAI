@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from factory_ai.train import create_dataset, train_models
 from factory_common.api import DbDep, decode_actor, write_audit
+from factory_common.cells import MAX_CELLS, PDM_ROLES, eq_code
 from factory_common.models import (
     DatasetVersion,
     Equipment,
@@ -21,7 +22,8 @@ from factory_common.models import (
 from factory_common.objstore import ObjectStore
 
 router = APIRouter(prefix="/api/pdm", tags=["pdm"])
-PDM_EQUIPMENT = ("CONV-01", "DELTA-01")
+# 예지보전 대상: 모든 설비(셀)의 컨베이어 · 델타(데이터가 없는 설비는 학습 · 표시에서 자연히 빠짐)
+PDM_EQUIPMENT = tuple(eq_code(r, c) for c in range(1, MAX_CELLS + 1) for r in PDM_ROLES)
 
 
 def _now(request: Request) -> datetime:

@@ -24,10 +24,10 @@ import {
   Profile,
   RollerConveyor,
 } from './parts';
-import { Block, Ctx, Dyn, useTwin, w2t } from './sceneKit';
+import { Block, Ctx, Dyn, useTwin, w2t, type CameraMode, type PanelAction } from './sceneKit';
 import { toSceneState, type SceneState } from './sceneState';
 import { Workbench } from './Workbench';
-import type { LineConfig, PdmLevel, Vec3 } from './types';
+import type { LineConfig, LineSnapshot, PdmLevel, Vec3 } from './types';
 
 export const MAX_PIECES = 64;
 
@@ -81,6 +81,10 @@ export interface TwinSceneProps {
   presetToken: number;
   low: boolean;
   active: boolean; // 탭이 보일 때만 렌더
+  /** HMI 모니터 카메라 영상 출처 */
+  cameraMode?: CameraMode;
+  /** 조작반 버튼 클릭(확인 대화상자는 화면 쪽에서) */
+  onPanel?: (cell: number, action: PanelAction) => void;
 }
 
 const LEVEL_COLOR: Record<PdmLevel, string> = {
@@ -100,9 +104,10 @@ declare global {
 // ------------------------------------------------------------ 프레임 구동
 /** 설비 1대: 버퍼에서 렌더 시각의 스냅샷을 보간해 장면 상태를 만들고 제품 색을 맞춤 */
 function CellDriver({ buffersRef }: { buffersRef: RefObject<Record<number, TimedSnapshot[]>> }) {
-  const { cfg, sceneRef, cell, pieceMat } = useTwin();
+  const { cfg, sceneRef, cell, pieceMat, snapRef } = useTwin();
   useFrame(() => {
     const buf = buffersRef.current?.[cell];
+    snapRef.current = buf?.[buf.length - 1]?.snap ?? null;
     const snap = buf ? sampleBuffer(buf, performance.now() - RENDER_DELAY_MS) : null;
     sceneRef.current = snap ? toSceneState(snap, cfg) : null;
     const hex = sceneRef.current?.productHex;
@@ -169,9 +174,14 @@ function CameraRig({ preset, token }: { preset: { position: Vec3; target: Vec3 }
     update: () => void;
   } | null;
   const anim = useRef<{ pos: THREE.Vector3; target: THREE.Vector3; t: number } | null>(null);
+  // 프리셋 값이 실제로 바뀌었거나 버튼을 다시 눌렀을 때만 이동(객체가 새로 만들어진 것만으로는 이동 안 함)
+  const key = `${preset.position.join(',')}|${preset.target.join(',')}|${token}`;
+  const presetRef = useRef(preset);
+  presetRef.current = preset;
   useEffect(() => {
-    anim.current = { pos: w2t(preset.position), target: w2t(preset.target), t: 0 };
-  }, [preset, token]);
+    const p = presetRef.current;
+    anim.current = { pos: w2t(p.position), target: w2t(p.target), t: 0 };
+  }, [key]);
   useFrame((_, dt) => {
     const a = anim.current;
     if (!a) return;
@@ -803,51 +813,95 @@ function loadRosDae(
   );
 }
 
-/** 툴 플랜지(wrist_3_link, +Z = 툴 방향)에 붙는 진공 그리퍼: 어댑터 + 브래킷 + 벨로즈 컵 2개 */
+/** 툴 플랜지(wrist_3_link, +Z = 툴 방향)에 붙는 부분: 어댑터 + 연장대 + 공압 호스.
+ * 그리퍼 본체 · 손가락은 GripperHead(월드 좌표, 박스 축 정렬)가 그립니다. */
 function UrGripper() {
   const { cfg } = useTwin();
   const L = cfg.ur.tool_length;
-  const plateZ = L - 0.046; // 흡착 브래킷 위치(컵 끝 = L)
-  const ext = Math.max(plateZ - 0.016, 0.001); // 연장대 길이
+  const ext = Math.max(L - GRIP_BODY_TOP - 0.012, 0.001); // 연장대 길이(손목이 적재함 테두리 위에 머물도록)
   return (
     <group>
-      {/* 툴 플랜지 어댑터 */}
       <mesh position={[0, 0, 0.006]} rotation={[Math.PI / 2, 0, 0]} castShadow>
         <cylinderGeometry args={[0.02, 0.02, 0.012, 24]} />
         <meshStandardMaterial color="#2b3036" metalness={0.6} roughness={0.35} />
       </mesh>
-      {/* 연장대(손목이 적재함 테두리 위에 머물도록) + 진공 호스 */}
       <mesh position={[0, 0, 0.012 + ext / 2]} castShadow>
         <boxGeometry args={[0.026, 0.026, ext]} />
         <meshStandardMaterial color="#d3d8dc" metalness={0.75} roughness={0.3} />
       </mesh>
-      <mesh position={[0, 0.017, 0.012 + ext / 2]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.0035, 0.0035, ext, 8]} />
-        <meshStandardMaterial color="#2a83d6" roughness={0.5} />
+      {[-0.006, 0.006].map((x) => (
+        <mesh key={x} position={[x, 0.017, 0.012 + ext / 2]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.003, 0.003, ext, 8]} />
+          <meshStandardMaterial color={x < 0 ? '#2a83d6' : '#d64a2a'} roughness={0.5} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// 2지 평행 그리퍼(공압): 열린 트레이(포장박스)의 긴 벽 바깥을 양쪽에서 집습니다.
+const GRIP_BODY_TOP = 0.05; // TCP(트레이 윗면) 위 본체 윗면 높이
+
+/** 그리퍼 본체 · 손가락(월드 좌표, TCP 위치). 서버의 그리퍼 상태(닫는 중 · 닫힘 / 여는 중 · 열림)를
+ * 따라 손가락이 파지 시간 동안 움직입니다. */
+function GripperHead() {
+  const { cfg, sceneRef } = useTwin();
+  const [bx, by, bh] = cfg.box.size;
+  const fingerT = 0.008;
+  const closedY = by / 2 + fingerT / 2 + 0.001;
+  const openY = closedY + 0.012; // 적재함 안쪽 벽(폭 0.13 m)에 닿지 않는 행정
+  const g = useRef<THREE.Group>(null);
+  const fingers = useRef<(THREE.Group | null)[]>([]);
+  const opening = useRef(1); // 1 = 열림, 0 = 닫힘
+  useFrame((_, dt) => {
+    const s = sceneRef.current;
+    if (!g.current || !s) return;
+    g.current.position.set(...s.ur.tcp);
+    const target = s.ur.gripClosed ? 0 : 1;
+    const step = Math.min(dt, 0.1) / Math.max(0.15, cfg.ur.cycle.grip_s * 0.8); // 파지 시간 안에 닫힘
+    const o = opening.current;
+    opening.current = target > o ? Math.min(target, o + step) : Math.max(target, o - step);
+    const y = closedY + (openY - closedY) * opening.current;
+    fingers.current.forEach((f, i) => f && (f.position.y = i === 0 ? -y : y));
+  });
+  const fingerH = GRIP_BODY_TOP - 0.03 + bh * 0.75; // 본체 아래 → 트레이 벽 아래쪽 1/4 까지
+  return (
+    <group ref={g}>
+      {/* 본체(실린더 블록) + 가이드 레일 */}
+      <mesh position={[0, 0, GRIP_BODY_TOP - 0.015]} castShadow>
+        <boxGeometry args={[0.05, 0.075, 0.03]} />
+        <meshStandardMaterial color="#3a4048" metalness={0.5} roughness={0.4} />
       </mesh>
-      <mesh position={[0, 0, plateZ]} castShadow>
-        <boxGeometry args={[0.1, 0.032, 0.008]} />
-        <meshStandardMaterial color="#d3d8dc" metalness={0.7} roughness={0.3} />
+      <mesh position={[0, 0, GRIP_BODY_TOP - 0.034]} castShadow>
+        <boxGeometry args={[0.03, openY * 2 + 0.02, 0.008]} />
+        <meshStandardMaterial color="#c9ced3" metalness={0.85} roughness={0.25} />
       </mesh>
-      <mesh position={[0, 0.022, plateZ - 0.004]}>
-        <boxGeometry args={[0.026, 0.012, 0.014]} />
-        <meshStandardMaterial color="#2a83d6" roughness={0.45} />
+      <mesh position={[0.026, 0, GRIP_BODY_TOP - 0.012]}>
+        <boxGeometry args={[0.004, 0.03, 0.012]} />
+        <meshStandardMaterial color="#e2b100" roughness={0.5} />
       </mesh>
-      {[-0.035, 0.035].map((x) => (
-        <group key={x} position={[x, 0, plateZ]}>
-          <mesh position={[0, 0, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.004, 0.004, 0.012, 10]} />
-            <meshStandardMaterial color="#c9ced3" metalness={0.85} roughness={0.25} />
+      {[0, 1].map((i) => (
+        <group
+          key={i}
+          ref={(el) => {
+            fingers.current[i] = el;
+          }}
+          position={[0, i === 0 ? -openY : openY, 0]}
+        >
+          {/* 손가락 판(위 → 아래) + 안쪽 고무 패드 */}
+          <mesh position={[0, 0, GRIP_BODY_TOP - 0.03 - fingerH / 2]} castShadow>
+            <boxGeometry args={[Math.min(0.05, bx * 0.35), fingerT, fingerH]} />
+            <meshStandardMaterial color="#d3d8dc" metalness={0.75} roughness={0.3} />
           </mesh>
-          {[0.019, 0.025].map((z) => (
-            <mesh key={z} position={[0, 0, z]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.009, 0.007, 0.005, 16]} />
-              <meshStandardMaterial color="#2a2d31" roughness={0.85} />
-            </mesh>
-          ))}
-          <mesh position={[0, 0, 0.043]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.013, 0.008, 0.006, 18]} />
-            <meshStandardMaterial color="#17191c" roughness={0.9} />
+          <mesh
+            position={[
+              0,
+              (i === 0 ? 1 : -1) * (fingerT / 2 + 0.0015),
+              GRIP_BODY_TOP - 0.03 - fingerH + 0.012,
+            ]}
+          >
+            <boxGeometry args={[Math.min(0.044, bx * 0.3), 0.003, 0.018]} />
+            <meshStandardMaterial color="#1d2024" roughness={0.9} />
           </mesh>
         </group>
       ))}
@@ -912,6 +966,7 @@ function UrUrdfRobot({ url, safety }: { url: string; safety: string }) {
         <primitive object={robot} />
       </group>
       {flange && createPortal(<UrGripper />, flange)}
+      <GripperHead />
       <UrHeldBox />
     </group>
   );
@@ -994,9 +1049,9 @@ function UrPrimitive({ safety }: { safety: string }) {
           <DynBall at={(s) => s.ur.points[i + 1]!} radius={r * 1.12} color={joint} />
         </group>
       ))}
-      {/* 흡착 그리퍼 */}
+      {/* 연장대 + 2지 그리퍼 */}
       <DynLink ends={(s) => [s.ur.points[6]!, s.ur.tcp]} radius={0.012} color="#2a3038" />
-      <DynBall at={(s) => s.ur.tcp} radius={0.016} color="#1b1f24" />
+      <GripperHead />
       <UrHeldBox />
     </group>
   );
@@ -1415,17 +1470,30 @@ function CellScene(props: {
   onSelect: (code: string | null) => void;
   low: boolean;
   focused: boolean;
+  cameraMode: CameraMode;
+  onPanel?: (cell: number, action: PanelAction) => void;
 }) {
   const { cell, low } = props;
   const sceneRef = useRef<SceneState | null>(null);
+  const snapRef = useRef<LineSnapshot | null>(null);
   const pieceMat = useMemo(
     () => new THREE.MeshStandardMaterial({ color: PIECE_COLOR, ...PIECE_SURFACE }),
     [],
   );
   useEffect(() => () => pieceMat.dispose(), [pieceMat]);
+  const { cameraMode, focused, onPanel } = props;
   const ctx = useMemo(
-    () => ({ cfg: cell.cfg, sceneRef, cell: cell.no, pieceMat }),
-    [cell.cfg, cell.no, pieceMat],
+    () => ({
+      cfg: cell.cfg,
+      sceneRef,
+      cell: cell.no,
+      pieceMat,
+      snapRef,
+      cameraMode,
+      focused,
+      onPanel,
+    }),
+    [cell.cfg, cell.no, pieceMat, cameraMode, focused, onPanel],
   );
   const zones = useMemo(() => equipmentZones(cell.cfg), [cell.cfg]);
   const air = eqCode('AIR', cell.no);
@@ -1520,6 +1588,10 @@ export function TwinScene(props: TwinSceneProps) {
     [props.preset, cells, props.focus, bounds],
   );
   const first = useRef(view).current;
+  // 컨트롤 초기 목표는 한 번만 만듭니다. 렌더마다 새 Vector3 를 넘기면 스냅샷(10 Hz)마다 목표가
+  // 처음 위치로 되돌아가 마우스 이동(팬)이 끌려 돌아오는 것처럼 보였습니다.
+  const [initialTarget] = useState(() => w2t(first.target));
+  const [initialCamera] = useState(() => w2t(first.position));
   const frameloop = !props.active ? 'never' : low ? 'demand' : 'always';
   const [min, max] = bounds;
   const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, 0];
@@ -1531,7 +1603,7 @@ export function TwinScene(props: TwinSceneProps) {
       dpr={low ? 0.75 : [1, 1.5]}
       shadows={!low}
       gl={{ antialias: !low, powerPreference: 'high-performance' }}
-      camera={{ position: w2t(first.position), fov: 38, near: 0.05, far: 40 }}
+      camera={{ position: initialCamera, fov: 38, near: 0.05, far: 40 }}
       onPointerMissed={() => props.onSelect(null)}
     >
       <Stats />
@@ -1543,7 +1615,7 @@ export function TwinScene(props: TwinSceneProps) {
         maxPolarAngle={Math.PI / 2 + 0.05}
         minDistance={0.3}
         maxDistance={9 + span}
-        target={w2t(first.target)}
+        target={initialTarget}
       />
       {!low && <RoomEnv />}
       <color attach="background" args={['#eef1f4']} />
@@ -1564,6 +1636,8 @@ export function TwinScene(props: TwinSceneProps) {
             onSelect={props.onSelect}
             low={low || cells.length > 2}
             focused={c.no === props.focus}
+            cameraMode={low ? 'off' : (props.cameraMode ?? 'synthetic')}
+            onPanel={props.onPanel}
           />
         ))}
       </group>

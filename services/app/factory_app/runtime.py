@@ -9,8 +9,10 @@
 줄일 때 운전 중인 설비는 끌 수 없습니다(먼저 정지).
 """
 
+import random
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,21 +21,51 @@ from sqlalchemy import select
 
 from factory_ai.features import extract_features
 from factory_ai.infer import PdmEngine
+from factory_ai.train import auto_bootstrap
 from factory_app.maintenance_sim import MaintenanceScheduler, PlannedPoint
 from factory_app.mes_link import HttpLike, MesLink
 from factory_app.recorder import Recorder
 from factory_common.bus import EventBus, create_bus, topic
-from factory_common.cells import MAX_CELLS, cell_config, cell_of, fault_equipment
+from factory_common.cells import (
+    FAULT_ROLE,
+    MAX_CELLS,
+    PDM_ROLES,
+    cell_config,
+    cell_of,
+    eq_code,
+    fault_equipment,
+)
 from factory_common.db import session_factory
 from factory_common.enums import MaintenanceStatus
 from factory_common.equipment import ensure_equipment
 from factory_common.lineconfig import LineConfig, load_line_config, load_plc_map
-from factory_common.models import FaultInjectionEvent, LineCell, MaintenanceOrder, PdmAlert
+from factory_common.models import (
+    FaultInjectionEvent,
+    Item,
+    LineCell,
+    MaintenanceOrder,
+    PdmAlert,
+    WorkOrder,
+)
 from factory_common.objstore import ObjectStore, create_object_store
 from factory_common.settings import Settings, get_settings
 from factory_common.twin import CellBrief, FactorySnapshot, PdmState
 from factory_edge.factory import build_gateway
 from factory_edge.gateway import Gateway
+
+
+@dataclass
+class PendingFault:
+    """무작위 고장 예약(블라인드): 언제 · 무엇이 · 얼마나는 서버만 알고 화면에는 숨깁니다."""
+
+    request_id: str
+    cell: int
+    fault_type: str
+    severity: float
+    ramp_s: float
+    due_clock: float  # 런타임 시각(초)
+    blind: bool
+    requested_by: str
 
 
 @dataclass
@@ -79,7 +111,9 @@ class Runtime:
         self.engine.on_level.append(self._on_level)
         self._requested_mo: set[int] = set()
         self._pdm_state = PdmState()
-        self._timers = {"flush": 0.0, "feature": 0.0}
+        self._timers = {"flush": 0.0, "feature": 0.0, "autotrain": 0.0}
+        self.pending_faults: list[PendingFault] = []
+        self._rng = random.SystemRandom()  # 시드 없는 난수: 실습생이 예측할 수 없게
         self._clock = 0.0  # 런타임 시각(초) — 나중에 추가한 설비도 같은 시각 기준
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -124,8 +158,15 @@ class Runtime:
         def pdm() -> PdmState:
             return self._cell_pdm(no)
 
+        def line_state() -> str:
+            return str(gateway.snapshot().line.state)
+
         mes = MesLink(cfg, self.peer, notify=gateway.add_event, on_product=gateway.set_product,
-                      clock=clock)
+                      clock=clock, command=gateway.command, line_state=line_state)
+        last_item = self._last_product(no)
+        if last_item:  # 재시작해도 설비의 마지막 품목(색) 셋업 유지
+            gateway.set_product(last_item)
+            mes.current_item = last_item
         self.bus.subscribe(topic(cfg.line_id, "line", "event"), mes.on_event)
         seed = None if self.settings.sim_seed is None else self.settings.sim_seed + no
         cell = Cell(no=no, cfg=cfg, gateway=gateway,
@@ -155,9 +196,27 @@ class Runtime:
                     db.add(row)
                 db.commit()
 
+    @staticmethod
+    def _last_product(cell_no: int) -> str | None:
+        """설비의 마지막(진행 중 우선) 작업지시 품목."""
+        with session_factory()() as db:
+            wo = db.scalar(select(WorkOrder).where(WorkOrder.cell_no == cell_no,
+                                                   WorkOrder.started_at.is_not(None))
+                           .order_by((WorkOrder.status == "RUNNING").desc(),
+                                     WorkOrder.started_at.desc()).limit(1))
+            item = db.get(Item, wo.item_id) if wo is not None else None
+            return item.code if item is not None else None
+
     def _drop_cell(self, cell: Cell) -> None:
         cell.mes.stop()
         cell.recorder.flush()
+        for role in ("LINE", "CONV", "DELTA", "UR3"):  # MES 설비 상태: 사용 안 함(간트 차트 표시)
+            try:
+                self.peer.post(f"/api/mes/equipment/{cell.mes.codes[role]}/state",
+                               headers={"X-Actor": "line-gateway"},
+                               json={"state": "OFF", "reason": f"설비 #{cell.no} 사용 중지"})
+            except Exception:  # noqa: BLE001 - 연결 실패해도 설비 수 변경은 진행
+                break
         for item in cell.cleanup:
             item.close() if hasattr(item, "close") else item.stop()
         self.bus.publish(topic(cell.cfg.line_id, "line", "event"), {
@@ -249,6 +308,7 @@ class Runtime:
         for c in cells:
             if c.sim is not None:
                 c.maintenance.tick(c.gateway.clock)
+        self._fire_pending_faults()
         with self.lock:
             self._clock += dt
             for c in cells:
@@ -273,6 +333,15 @@ class Runtime:
         with session_factory()() as db:
             extract_features(db, self.store, self.cfg.line_id, self.now(),
                              float(self.cfg["pdm"]["feature_window_s"]))
+            if self.cfg.get("pdm.auto_train", True) and \
+                    self._timers["autotrain"] >= float(self.cfg.get("pdm.auto_train_check_s", 60)):
+                self._timers["autotrain"] = 0.0
+                codes = [eq_code(r, n) for n in self.cells for r in PDM_ROLES]
+                for code in auto_bootstrap(db, self.store, self.now(), codes, min_normal=int(
+                        self.cfg.get("pdm.auto_train_min_windows", 120))):
+                    c = self.cells.get(cell_of(code) or 1)
+                    if c is not None:
+                        c.gateway.add_event("PDM", code, f"예지보전 모델 자동 학습 · 운영 등록: {code}")
             self.engine.run(db)
             self._pdm_state = self.engine.pdm_state(db)
         if self.sim is not None and self.maintenance.conf["resolve_on_maintenance"]:
@@ -334,7 +403,10 @@ class Runtime:
                 delay = nxt - time.perf_counter()
                 if delay > 0:
                     time.sleep(delay)
-                else:
+                elif delay < -1.0:
+                    # 크게 밀렸을 때만(디버거 · 일시 과부하) 일정을 다시 잡습니다. 조금 늦은 것은
+                    # 다음 틱을 바로 돌려 따라잡습니다 — Windows sleep 해상도(약 15 ms)로 매번
+                    # 조금씩 늦어 시뮬레이션 시각이 실시간보다 20% 가량 느려지던 문제 수정.
                     nxt = time.perf_counter()
 
         self._thread = threading.Thread(target=loop, name="line-runtime", daemon=True)
@@ -384,6 +456,44 @@ class Runtime:
             c.gateway.add_event("ALARM", code, f"[시뮬] {what}: {fault_type} "
                                 f"(강도 {sim_fault.severity:.2f}{ramp})")
         return ev
+
+    def schedule_random_fault(self, cell: int | None = None, role: str | None = None,
+                              blind: bool = True, window_s: tuple[float, float] = (5.0, 120.0),
+                              requested_by: str = "anonymous") -> PendingFault:
+        """무작위 고장 예약: 설비(없으면 무작위) · 대상(컨베이어/델타, 없으면 무작위)만 정하고
+        유형 · 강도 · 진행 속도 · 발생 시각은 시드 없는 난수로 정합니다(블라인드)."""
+        if self.sim is None:
+            raise RuntimeError("시뮬레이션 모드에서만 고장을 주입할 수 있습니다.")
+        if cell is not None:
+            self.cell(cell)
+        if role is not None and role not in PDM_ROLES:
+            raise ValueError(f"고장 대상은 {', '.join(PDM_ROLES)} 중 하나입니다.")
+        rng = self._rng
+        target_cell = cell if cell is not None else rng.choice(sorted(self.cells))
+        types = [ft for ft, r in FAULT_ROLE.items() if role is None or r == role]
+        lo, hi = window_s
+        pf = PendingFault(
+            request_id=uuid.uuid4().hex[:12], cell=target_cell, fault_type=rng.choice(types),
+            severity=round(rng.uniform(0.45, 0.95), 3),
+            ramp_s=0.0 if rng.random() < 0.35 else round(rng.uniform(30.0, 600.0), 1),
+            due_clock=self._clock + rng.uniform(max(0.0, lo), max(lo, hi)), blind=blind,
+            requested_by=requested_by)
+        with self.lock:
+            self.pending_faults.append(pf)
+        return pf
+
+    def _fire_pending_faults(self) -> None:
+        due = [p for p in self.pending_faults if p.due_clock <= self._clock]
+        if not due:
+            return
+        with self.lock:
+            self.pending_faults = [p for p in self.pending_faults if p.due_clock > self._clock]
+        for p in due:
+            if p.cell not in self.cells:  # 그 사이 설비가 꺼졌으면 취소
+                continue
+            self.inject_fault(p.fault_type, p.severity, None, ramp_s=p.ramp_s,
+                              start_severity=0.05 if p.ramp_s else 0.0, source="random",
+                              cell=p.cell, blind=p.blind)
 
     def clear_fault(self, fault_id: int) -> FaultInjectionEvent | None:
         with session_factory()() as db:

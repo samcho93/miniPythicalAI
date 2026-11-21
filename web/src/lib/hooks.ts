@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { errorMessage } from './api';
 import { DEMO } from './demo';
 
-/** `?embed=1` 이면 내비게이션·헤더를 숨깁니다(/all 의 iframe 용). */
+/** `?embed=1` 이면 내비게이션·헤더를 숨깁니다(2분할 화면 /site · /ops 의 iframe 용). */
 export function useEmbed(): boolean {
   const [params] = useSearchParams();
   return params.get('embed') === '1';

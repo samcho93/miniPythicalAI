@@ -15,10 +15,15 @@
 | `/erp` | ERP | 품목·BOM, 수주, 재고, 생산계획, 출고 관리 |
 | `/mes` | MES | 작업지시, 실적, LOT 추적, 품질, 설비·알람, 정비 |
 | `/line` | 미니공장 라인 | **3D 디지털트윈 전용**(컨베이어·델타·UR3·박스·적재함, 2D 화면 없음), PLC 상태, 카메라 영상, 센서 |
-| `/all` | 4분할 통합 | 위 4개를 한 화면에 2×2로 표시 (각 셀 클릭 시 확대) |
+| `/pdm` | 예지보전 | 날짜 × 설비 보전 대시보드, DB 탐색 · 학습용 CSV, AI 로 분석하기(기록) |
+| `/fault-sim` | 가상 고장 | 설비별 무작위(블라인드) 고장 · 가상 스위치 · 이력(sim 전용) |
+| `/ai-plan` | AI 생산계획 | 챗봇 → 계획서 초안 · 설비 배정 → 사람이 확정 · 생산 시작 |
+| `/site` | 현장 2분할 | 대시보드 + 공장 라인 (좌우/위아래 · 크기 · 자리 바꾸기 · 크게 보기) |
+| `/ops` | 운영 2분할 | ERP + MES (같은 조작) |
 
-- 각 화면은 **단독으로 열어도 완전히 동작**해야 합니다.
-- `/all`은 각 페이지를 `?embed=1`로 iframe에 넣어 구성합니다(embed 모드는 내비게이션·헤더 숨김). 새 기능은 개별 페이지에 먼저 만들고 `/all`은 건드리지 않아도 반영되게 합니다.
+- 각 화면은 **단독으로 열어도 완전히 동작**해야 합니다. 메뉴는 현장(대시보드 · 공장 라인)과 운영(ERP · MES)으로 나눕니다.
+- 2분할은 각 페이지를 `?embed=1`로 iframe에 넣어 구성합니다(embed 모드는 내비게이션·헤더 숨김). 4분할(`/all`)은 없앴고
+  `/all` 은 `/site` 로 안내합니다. 새 기능은 개별 페이지에 먼저 만들면 2분할에도 그대로 반영됩니다.
 
 ### 1.2 미니공장 공정
 ```
@@ -425,7 +430,30 @@ make lint                 # ruff, mypy, eslint
   설비 1대는 한 번에 한 색(작업오더 시작 시 공급 색 전환, 끝나도 마지막 셋업 유지). 카메라 A 는 컬러, 검출은 채널 최댓값.
 - **설비 배정**(`factory_common/planning.py`): 설비 수 = max(색 수, 총 소요시간 ÷ 가용시간), 긴 색은 남는 설비로 분할,
   LPT 배정 + 품목 전환 시간. 작업오더는 `cell_no · seq · planned_start/end` 를 가지며 설비별 MES 연동이 순서대로 시작.
+- **ERP**: 모듈(개요 · 영업 · 생산계획 · 자재(MRP) · 구매 · 재고 · 출고 · 기준정보 · 연동 그래프).
+  생산계획서(`production_schedule`)는 예제 · 미출고 수주 · 파일(JSON `minifactory.schedule.v1`)로 불러와 편집 저장하고,
+  설비 배정 → 확정(생산 계획 완료) → 생산 시작(배정 작업마다 MES 작업지시, 분할 시 `PP-xxxxxx-n`) 순서.
+  생산 시작 시 필요 설비 수가 더 많으면 화면에서 설비 대수를 늘릴 수 있음. MRP = BOM 전개 − (재고 + 발주잔) + 안전재고.
+- **MES**: 디스패치 보드(설비별 대기열, 끌어 놓기로 설비 · 순서 변경, 배정 파일 저장/불러오기 `minifactory.dispatch.v1`),
+  계획 따라 운전(`reporting.follow_work_orders`): 작업지시 시작 시 설비 자동 기동, 마지막 작업지시를 끝내면 정지(대기).
+  작업지시 없이 사람이 기동한 운전은 허용(실적 보류).
+- **ERP↔MES 연동 그래프** `GET /api/integration/graph?view=modules|documents`(SVG 노드 그래프, 외부 라이브러리 없음).
+- **대시보드**: 공장 · 설비별 OEE, ERP · MES 요구사항, 계획서 진행률, 설비 가동 간트(`GET /api/mes/dispatch/timeline`:
+  상태 띠 + 작업지시 계획/실제 + 생산 완료), 시간대별 설비별 생산량, 불량 파레토, 설비 건강도 · 알람.
+- 정적 데모(GitHub Pages)는 설비 1대 · 기존 기능만 제공. 설비 여러 대 · 계획서 · MRP · 디스패치 · 그래프 · AI 는 로컬 실행.
 - 예지보전 카메라 용도는 `camera_b.purposes`(벨트 사행 · 흡착 패드 · 벨트 마모 · 모터 열화상).
 - 무작위 유지보수 포인트(`maintenance_sim`): 진행형 열화 자동 발생 → `fault_injection_event`(source=scheduled) → 정비 오더 완료 시 해소.
 - LLM 정비 권고: 기본 `LLM_PROVIDER=rules`(외부 호출 없음), `anthropic` 이면 Claude(`claude-opus-5-5`). 기록 `llm_advice`.
-- 로컬 실행 `run.bat`: Python · Node 가 없으면 `.runtime\` 에 포터블 설치, 한 포트에서 API + 화면(`WEB_DIST`), 데이터는 `data\`.
+- 로컬 실행 `run.bat`: Python · Node 가 없으면 `.runtime\` 에 포터블 설치, 한 포트(기본 9845)에서 API + 화면(`WEB_DIST`),
+  데이터는 `data\`, 준비되면 브라우저로 `/site`.
+- **예지보전 DB 화면**(`/pdm`, `pdm_api/explorer.py`): 날짜 × 설비 요약, 테이블 탐색, 학습용 CSV, 'AI 로 분석하기'(`pdm_analysis`,
+  입력에 고장 라벨 없음). 운영 모델이 없는 설비는 정상 윈도우 120개가 모이면 자동 학습 · 운영 등록(`pdm.auto_train`).
+- **가상 고장**(`/fault-sim`): `POST /sim/faults/random` — 설비 · 대상만 고르면 유형 · 강도 · 진행 · 발생 시각을 `SystemRandom` 으로,
+  블라인드면 해소 · 공개 전까지 내용 숨김(`fault_injection_event.blind`, source=random). 라인 화면의 시뮬레이터 패널은 이 메뉴로 옮김.
+- **AI 키 · 에이전트**: 키 파일을 화면에서 올리면 PC 하나에 하나, DPAPI 암호화(`data/ai_key.bin`). 제공자 결정 `factory_ai/llm_client.py`
+  (키 파일 → .env → 규칙). ERP · MES 개별 창 AI 도우미(조회 도구), AI 생산계획(PLAN: 초안 · 재배정 도구만, 확정 · 시작은 사람).
+  키가 없으면 규칙 기반으로 같은 기능이 동작. 테스트는 `SECRETS_DIR` 을 임시 폴더로 바꿔 실제 키를 쓰지 않음.
+- **3D 조작반 · HMI · 그리퍼**: 조작반 클릭 → 확인 → 상위 명령(감사), 비상정지는 sim 가상 입력만(real 은 현장 버튼 안내 + 정지 명령).
+  HMI 모니터에 카메라 A/B(선택 설비만 스냅샷 폴링). UR 은 2지 평행 그리퍼(`UrState.gripper` OPEN/CLOSING/CLOSED/OPENING).
+- 런타임 루프는 조금 늦으면 바로 따라잡음(Windows sleep 해상도로 시뮬 시각이 실시간의 0.8배가 되던 문제 수정).
+  MES 연동의 보류 항목은 동기화 주기(2초)마다 재시도(매 틱 HTTP 호출로 설비 4대에서 부하가 크던 문제 수정).

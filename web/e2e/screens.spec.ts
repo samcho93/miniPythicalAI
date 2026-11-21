@@ -24,7 +24,10 @@ test('라인 3D 트윈이 목 스냅샷으로 렌더되고 공정이 진행된�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/line?mock=1');
-  await expect(page.getByTestId('twin').locator('canvas[data-engine]')).toBeVisible();
+  // 첫 실행은 Vite 가 three.js 청크를 준비하느라 오래 걸릴 수 있음
+  await expect(page.getByTestId('twin').locator('canvas[data-engine]')).toBeVisible({
+    timeout: 60_000,
+  });
   await expect
     .poll(async () => (await twinStats(page))?.frames ?? 0, { timeout: 30_000 })
     .toBeGreaterThan(20);
@@ -67,38 +70,40 @@ test('저품질 모드와 WebGL 미지원 대체 화면', async ({ page }) => {
   await expect(page.locator('canvas[data-engine]')).toHaveCount(0);
 });
 
-test('/all 은 2×2 iframe 이고 제목 클릭으로 확대·복귀한다', async ({ page }) => {
+test('현장 · 운영 2분할: iframe 2개, 크게 보기 · 경계선 · 방향 · 저장 유지, /all 은 현장으로', async ({
+  page,
+}) => {
   await page.goto('/all?mock=1');
-  await expect(page.locator('.all-cell iframe')).toHaveCount(4);
-  await expect(page.locator('.all-cell:visible')).toHaveCount(4);
-  const line = page.frameLocator('iframe[title="미니공장 라인 (3D)"]');
+  await expect(page).toHaveURL(/\/site/);
+  await expect(page.locator('.all-cell iframe')).toHaveCount(2);
+  const line = page.frameLocator('iframe[title="공장 라인 (3D)"]');
   await expect(line.locator('canvas[data-engine]')).toBeVisible({ timeout: 30_000 });
   await expect(line.locator('.topbar')).toHaveCount(0); // embed: 내비 숨김
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: shot('all-grid') });
+  await page.screenshot({ path: shot('site-split') });
 
-  await page.getByRole('button', { name: /미니공장 라인/ }).click();
+  await page.getByRole('button', { name: /공장 라인/ }).click();
   await expect(page.locator('.all-cell:visible')).toHaveCount(1);
-  await page.screenshot({ path: shot('all-zoomed') });
-  await page.getByRole('button', { name: /미니공장 라인/ }).click();
-  await expect(page.locator('.all-cell:visible')).toHaveCount(4);
+  await page.getByRole('button', { name: /공장 라인/ }).click();
+  await expect(page.locator('.all-cell:visible')).toHaveCount(2);
 
-  // 사용자 배치: 프리셋 · 경계선(키보드) · 저장 후 새로고침해도 유지
-  await page.getByRole('button', { name: '왼쪽 크게' }).click();
-  await expect(page.locator('[data-cell="dashboard"]')).toHaveCSS('grid-row-start', '1');
-  await expect(page.locator('[data-cell="dashboard"]')).toHaveCSS('grid-row-end', '4');
-  const split = page.getByRole('separator', { name: '왼쪽 · 오른쪽 크기' });
-  await split.focus();
+  const bar = page.getByRole('separator', { name: '두 화면 크기' });
+  await bar.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(split).toHaveAttribute('aria-valuenow', '55');
+  await expect(bar).toHaveAttribute('aria-valuenow', '55');
+  await page.getByRole('button', { name: '위아래' }).click();
   await page.reload();
-  await expect(page.getByRole('button', { name: '왼쪽 크게' })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: '위아래' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await page.screenshot({ path: shot('all-big-left') });
   await page.getByRole('button', { name: '초기화' }).click();
-  await expect(page.getByRole('button', { name: '2×2' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '좌우' })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.goto('/ops');
+  await expect(page.locator('iframe[title="ERP"]')).toHaveCount(1);
+  await expect(page.locator('iframe[title="MES"]')).toHaveCount(1);
+  await page.screenshot({ path: shot('ops-split') });
 });
 
 test('백엔드가 없으면 깨지지 않고 연결 끊김을 표시한다', async ({ page, baseURL }) => {
@@ -110,4 +115,31 @@ test('백엔드가 없으면 깨지지 않고 연결 끊김을 표시한다', as
   await page.goto('/line');
   await expect(page.getByText(/연결 끊김|연결 중/).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('데이터 없음').first()).toBeVisible();
+});
+
+test('예지보전 · 가상 고장 · AI 생산계획 화면이 열리고 메뉴에 있다', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  for (const [path, heading] of [
+    ['/pdm', '예지보전 · 보전 현황'],
+    ['/pdm?m=db', '예지보전 · DB 탐색 · 내보내기'],
+    ['/pdm?m=ai', '예지보전 · AI 로 분석하기'],
+    ['/fault-sim', '가상 고장 시뮬레이터'],
+    ['/ai-plan', 'AI 로 생산계획 구성하기'],
+  ] as const) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+  }
+  const nav = page.getByRole('navigation', { name: '주 메뉴' });
+  for (const name of ['예지보전', '가상 고장', 'AI 생산계획']) {
+    await expect(nav.getByRole('link', { name })).toBeVisible();
+  }
+  // ERP · MES 개별 창에는 AI 도우미, 2분할(embed) 안에는 없음
+  await page.goto('/erp');
+  await expect(page.getByRole('button', { name: /AI 도우미/ })).toBeVisible();
+  await page.goto('/erp?embed=1');
+  await expect(page.getByRole('heading', { level: 1, name: /ERP/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /AI 도우미/ })).toHaveCount(0);
+  await page.screenshot({ path: shot('erp-embed') });
+  expect(errors).toEqual([]);
 });

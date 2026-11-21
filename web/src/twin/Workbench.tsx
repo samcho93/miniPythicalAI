@@ -1,12 +1,15 @@
 // MPS 실습 작업대: 알루미늄 프로파일 프레임 + 슬롯 상판 + 아래 유리 캐비닛(PC · PLC 제어반),
 // 상판 위 조작반 · 경광등 · HMI 모니터. 월드 좌표(+Z 위, 상판 윗면 = z 0) 기준.
-// 표시등(경광등 · 버튼 램프 · PLC LED · HMI 화면)은 라인 상태를 그대로 보여 주는 읽기 전용입니다.
+// 표시등(경광등 · 버튼 램프 · PLC LED)은 라인 상태를 그대로 보여 주고, HMI 화면에는 카메라 A · B 영상을 띄웁니다.
+// 조작반 버튼은 클릭하면 화면이 확인 대화상자를 띄워 상위 명령(기동 · 정지 · 리셋)을 보냅니다(감사 로그).
+// 비상정지는 시뮬레이터의 가상 입력만 바꿉니다 — 실제 비상정지 회로는 하드웨어 책임(불변 원칙 2).
 import { Html } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { mergeParts, Profile } from './parts';
-import { Block, useTwin } from './sceneKit';
+import { Block, Dyn, useTwin, type CameraMode, type PanelAction } from './sceneKit';
+import { CAM_H, CAM_W, drawCameraA, drawCameraB } from './syntheticCamera';
 import type { SceneState } from './sceneState';
 import type { Vec3 } from './types';
 
@@ -371,6 +374,75 @@ function PlcPanel({ position }: { position: Vec3 }) {
 }
 
 // ------------------------------------------------------------ 상판 위: 조작반 · 경광등 · HMI
+/** 조작반 버튼: 클릭하면 화면이 확인 대화상자를 띄우고(상위 명령 · 감사 로그), 장면은 눌림만 보여 줍니다. */
+function PanelButton(props: {
+  action: PanelAction;
+  title: string;
+  position: Vec3;
+  children: ReactNode;
+}) {
+  const { onPanel, cell } = useTwin();
+  const [hover, setHover] = useState(false);
+  useEffect(() => {
+    if (!hover) return;
+    document.body.style.cursor = 'pointer';
+    return () => {
+      document.body.style.cursor = '';
+    };
+  }, [hover]);
+  if (!onPanel) return <group position={props.position}>{props.children}</group>;
+  return (
+    <group
+      position={props.position}
+      scale={hover ? 1.08 : 1}
+      onClick={(e) => {
+        e.stopPropagation();
+        onPanel(cell, props.action);
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        setHover(true);
+      }}
+      onPointerOut={() => setHover(false)}
+    >
+      {props.children}
+      {hover && (
+        <Html position={[0, -0.03, 0.05]} center zIndexRange={[20, 10]}>
+          <span className="panel-tip">{props.title}</span>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+/** 비상정지(버섯형, 누르면 잠김): 시뮬레이터의 비상정지 입력(X0)이 끊기면 눌린 모양 */
+function EStopButton() {
+  return (
+    <PanelButton
+      action="estop"
+      title="비상정지 (누름 / 당겨서 해제)"
+      position={[0.07, -0.005, 0.09]}
+    >
+      <mesh position={[0, 0.002, -0.002]} rotation={[Math.PI / 2 + 0.35, 0, 0]}>
+        <cylinderGeometry args={[0.03, 0.03, 0.004, 24]} />
+        <meshStandardMaterial color="#f2c21b" roughness={0.5} />
+      </mesh>
+      <Dyn
+        update={(g, s) => {
+          // 눌림 = 비상정지 입력 끊김(estop_ok=false): 버섯 머리가 6 mm 들어감
+          const pressed = !s.line.interlocks.estop_ok;
+          g.position.set(0, pressed ? 0.004 : 0, pressed ? 0.002 : 0.008);
+        }}
+      >
+        <mesh rotation={[Math.PI / 2 + 0.35, 0, 0]}>
+          <cylinderGeometry args={[0.022, 0.018, 0.02, 24]} />
+          <meshStandardMaterial color="#d61f1f" roughness={0.35} />
+        </mesh>
+      </Dyn>
+    </PanelButton>
+  );
+}
+
 function OperationPanel({ position }: { position: Vec3 }) {
   return (
     <group position={position}>
@@ -380,35 +452,33 @@ function OperationPanel({ position }: { position: Vec3 }) {
         <meshStandardMaterial color="#e2e5e8" roughness={0.5} />
       </mesh>
       <Block size={[0.24, 0.02, 0.006]} position={[0, -0.04, 0.094]} color="#2f6fb5" />
-      {/* 버튼: 기동(녹, 운전 중 점등) · 정지(적) · 리셋(황, 이상 시 점멸) */}
-      <Lamp
-        on={(s) => s.line.state === 'RUNNING'}
-        color="#2fd15b"
-        position={[-0.08, -0.005, 0.094]}
-        radius={0.012}
-      />
-      <Lamp
-        on={(s) => s.line.state === 'READY' || s.line.state === 'PAUSED'}
-        color="#ff4d4d"
-        position={[-0.04, -0.005, 0.094]}
-        radius={0.012}
-      />
-      <Lamp
-        on={(s) => s.line.state === 'ERROR'}
-        blink
-        color="#ffc21a"
-        position={[0.0, -0.005, 0.094]}
-        radius={0.012}
-      />
-      {/* 비상정지 */}
-      <mesh position={[0.07, -0.005, 0.098]} rotation={[Math.PI / 2 + 0.35, 0, 0]}>
-        <cylinderGeometry args={[0.022, 0.018, 0.02, 24]} />
-        <meshStandardMaterial color="#d61f1f" roughness={0.35} />
-      </mesh>
-      <mesh position={[0.07, -0.003, 0.088]} rotation={[Math.PI / 2 + 0.35, 0, 0]}>
-        <cylinderGeometry args={[0.03, 0.03, 0.004, 24]} />
-        <meshStandardMaterial color="#f2c21b" roughness={0.5} />
-      </mesh>
+      {/* 버튼: 기동(녹, 운전 중 점등) · 정지(적) · 리셋(황, 이상 시 점멸) — 클릭하면 확인 후 상위 명령 */}
+      <PanelButton action="start" title="기동" position={[-0.08, -0.005, 0.094]}>
+        <Lamp
+          on={(s) => s.line.state === 'RUNNING'}
+          color="#2fd15b"
+          position={[0, 0, 0]}
+          radius={0.012}
+        />
+      </PanelButton>
+      <PanelButton action="stop" title="정지" position={[-0.04, -0.005, 0.094]}>
+        <Lamp
+          on={(s) => s.line.state === 'READY' || s.line.state === 'PAUSED'}
+          color="#ff4d4d"
+          position={[0, 0, 0]}
+          radius={0.012}
+        />
+      </PanelButton>
+      <PanelButton action="reset" title="리셋" position={[0.0, -0.005, 0.094]}>
+        <Lamp
+          on={(s) => s.line.state === 'ERROR'}
+          blink
+          color="#ffc21a"
+          position={[0, 0, 0]}
+          radius={0.012}
+        />
+      </PanelButton>
+      <EStopButton />
     </group>
   );
 }
@@ -458,64 +528,159 @@ function StackLight({ position }: { position: Vec3 }) {
   );
 }
 
-/** HMI 모니터: 라인 상태 · 카운터를 화면 텍스처로 그림(0.5초마다) */
+const HMI_W = 640;
+const HMI_H = 400;
+const BAR_H = 64;
+
+/** 카메라 영상 받기: stream = 서버 스냅샷(JPEG) 폴링, synthetic = 최신 스냅샷으로 합성 그림 */
+function useCameraFrames(cell: number, mode: CameraMode, focused: boolean) {
+  const frames = useRef<Record<'a' | 'b', CanvasImageSource | null>>({ a: null, b: null });
+  const synth = useMemo(() => {
+    const mk = () => {
+      const c = document.createElement('canvas');
+      c.width = CAM_W;
+      c.height = CAM_H;
+      return c;
+    };
+    return { a: mk(), b: mk() };
+  }, []);
+  useEffect(() => {
+    // 서버 영상은 선택한 설비만 받습니다(서버 부하 · 연결 수 제한)
+    if (mode !== 'stream' || !focused) return;
+    let stop = false;
+    const period = 700;
+    const tick = async () => {
+      for (const id of ['a', 'b'] as const) {
+        try {
+          const r = await fetch(`/api/line/cameras/${id}/snapshot?cell=${cell}`);
+          if (!r.ok) throw new Error(String(r.status));
+          const bmp = await createImageBitmap(await r.blob());
+          const old = frames.current[id];
+          frames.current[id] = bmp;
+          if (old instanceof ImageBitmap) old.close();
+        } catch {
+          frames.current[id] = null;
+        }
+      }
+      if (!stop) timer = window.setTimeout(() => void tick(), period);
+    };
+    let timer = window.setTimeout(() => void tick(), 50);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [cell, mode, focused]);
+  return { frames, synth };
+}
+
+/** HMI 모니터(LCD): 위쪽 상태 줄 + 카메라 A(검출) · 카메라 B(예지보전) 영상 2분할. */
 function HmiMonitor({ position, yaw }: { position: Vec3; yaw: number }) {
-  const { sceneRef } = useTwin();
+  const { sceneRef, snapRef, cfg, cell, cameraMode, focused } = useTwin();
   const { canvas, tex } = useMemo(() => {
     const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 300;
+    c.width = HMI_W;
+    c.height = HMI_H;
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
     return { canvas: c, tex: t };
   }, []);
   useEffect(() => () => tex.dispose(), [tex]);
+  const { frames, synth } = useCameraFrames(cell, cameraMode, focused);
   const last = useRef(0);
   useFrame(({ clock }) => {
-    if (clock.elapsedTime - last.current < 0.5) return;
+    const period = cameraMode === 'off' || !focused ? 0.5 : 0.2;
+    if (clock.elapsedTime - last.current < period) return;
     last.current = clock.elapsedTime;
     const s = sceneRef.current;
     const g = canvas.getContext('2d');
     if (!g) return;
-    g.fillStyle = '#0d2b1e';
-    g.fillRect(0, 0, 512, 300);
-    g.fillStyle = '#1b4d36';
-    g.fillRect(0, 0, 512, 44);
-    g.font = 'bold 24px sans-serif';
-    g.fillStyle = '#e8fff2';
-    g.fillText('MINI FACTORY  LINE-01', 16, 31);
-    if (!s) return void (tex.needsUpdate = true);
-    const st = s.line.state;
-    const tone = st === 'RUNNING' ? '#35e06f' : st === 'ERROR' ? '#ff5a4f' : '#ffc21a';
-    g.fillStyle = tone;
-    g.font = 'bold 40px sans-serif';
-    g.fillText(st, 16, 98);
-    const c = s.line.counters;
-    g.font = '24px monospace';
-    g.fillStyle = '#d6f5e3';
-    const rows = [
-      `IN ${c.infeed}   OK ${c.good}   NG ${c.defect}`,
-      `BOX ${c.box_count}/4   CRATE ${c.crate_count}/${c.crate_target}`,
-      `SHIPPED ${c.crates_shipped}`,
-    ];
-    rows.forEach((r, i) => g.fillText(r, 16, 150 + i * 40));
-    if (s.line.error_text) {
+    g.fillStyle = '#071018';
+    g.fillRect(0, 0, HMI_W, HMI_H);
+    g.fillStyle = '#13303f';
+    g.fillRect(0, 0, HMI_W, BAR_H);
+    g.font = 'bold 22px sans-serif';
+    g.fillStyle = '#e8f6ff';
+    g.fillText(`MINI FACTORY  CELL #${cell}`, 14, 28);
+    if (s) {
+      const st = s.line.state;
+      g.fillStyle = st === 'RUNNING' ? '#35e06f' : st === 'ERROR' ? '#ff5a4f' : '#ffc21a';
+      g.font = 'bold 24px sans-serif';
+      g.fillText(st, HMI_W - 150, 28);
+      const c = s.line.counters;
+      g.font = '17px monospace';
+      g.fillStyle = '#cfe8f5';
+      g.fillText(
+        `OK ${c.good}  NG ${c.defect}  BOX ${c.box_count}/4  CRATE ${c.crate_count}/${c.crate_target}  SHIP ${c.crates_shipped}`,
+        14,
+        54,
+      );
+      if (!s.line.interlocks.estop_ok) {
+        g.fillStyle = '#ff3b30';
+        g.font = 'bold 20px sans-serif';
+        g.fillText('E-STOP', HMI_W - 150, 54);
+      }
+    }
+    // 카메라 2분할
+    const pad = 8;
+    const w = (HMI_W - pad * 3) / 2;
+    const h = (w * CAM_H) / CAM_W;
+    const y = BAR_H + pad + 18;
+    const snap = snapRef.current;
+    (['a', 'b'] as const).forEach((id, k) => {
+      const x = pad + k * (w + pad);
+      g.fillStyle = '#9fc3d6';
+      g.font = '15px sans-serif';
+      g.fillText(id === 'a' ? 'CAM A · 공작물 검출' : 'CAM B · 예지보전', x, y - 5);
+      let src: CanvasImageSource | null = null;
+      if (!focused) src = null;
+      else if (cameraMode === 'stream') src = frames.current[id];
+      else if (cameraMode === 'synthetic' && snap) {
+        const sc = synth[id].getContext('2d');
+        if (sc) {
+          if (id === 'a') drawCameraA(sc, snap, cfg);
+          else drawCameraB(sc, snap, cfg);
+          src = synth[id];
+        }
+      }
+      if (src) g.drawImage(src, x, y, w, h);
+      else {
+        g.fillStyle = '#0f1c25';
+        g.fillRect(x, y, w, h);
+        g.fillStyle = '#5d7686';
+        g.font = '16px sans-serif';
+        g.fillText(
+          cameraMode === 'off'
+            ? '영상 끔(저품질)'
+            : !focused
+              ? '설비 선택 시 영상'
+              : '영상 대기 중',
+          x + 12,
+          y + h / 2,
+        );
+      }
+      g.strokeStyle = '#27485a';
+      g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    });
+    if (s?.line.error_text) {
       g.fillStyle = '#ff5a4f';
-      g.fillText(s.line.error_text.slice(0, 28), 16, 285);
+      g.font = '16px sans-serif';
+      g.fillText(s.line.error_text.slice(0, 48), pad, HMI_H - 10);
     }
     tex.needsUpdate = true;
   });
+  // 화면 16:10(0.32 × 0.2 m)
   return (
     <group position={position} rotation={[0, 0, yaw]}>
-      <Block size={[0.1, 0.08, 0.008]} position={[0, 0.02, 0.004]} color="#30363d" />
-      <mesh position={[0, 0.03, 0.09]}>
-        <boxGeometry args={[0.025, 0.02, 0.17]} />
+      <Block size={[0.12, 0.09, 0.008]} position={[0, 0.02, 0.004]} color="#30363d" />
+      <mesh position={[0, 0.03, 0.1]}>
+        <boxGeometry args={[0.03, 0.022, 0.19]} />
         <meshStandardMaterial {...ALU} />
       </mesh>
-      <group position={[0, 0, 0.24]} rotation={[0.2, 0, 0]}>
-        <Block size={[0.27, 0.025, 0.17]} position={[0, 0.012, 0]} color="#1a1d21" shadow />
+      <group position={[0, 0, 0.28]} rotation={[0.2, 0, 0]}>
+        <Block size={[0.34, 0.025, 0.22]} position={[0, 0.012, 0]} color="#1a1d21" shadow />
         <mesh position={[0, -0.0015, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[0.25, 0.146]} />
+          <planeGeometry args={[0.32, 0.2]} />
           <meshBasicMaterial map={tex} side={THREE.DoubleSide} toneMapped={false} />
         </mesh>
       </group>

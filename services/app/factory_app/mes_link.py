@@ -32,7 +32,9 @@ class MesLink:
     def __init__(self, cfg: LineConfig, peer: HttpLike,
                  notify: Callable[[str, str, str], None] | None = None,
                  on_product: Callable[[str | None], None] | None = None,
-                 clock: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], float] | None = None,
+                 command: Callable[[str], None] | None = None,
+                 line_state: Callable[[], str] | None = None) -> None:
         self.cfg, self.peer = cfg, peer
         self.cell = int(cfg.get("cell", 1))
         self.codes: dict[str, str] = dict(cfg.get("equipment") or
@@ -40,6 +42,12 @@ class MesLink:
         self.notify = notify or (lambda *_: None)
         self.on_product = on_product or (lambda _: None)
         self.clock = clock or (lambda: 0.0)
+        # 계획 따라 운전(reporting.follow_work_orders): 작업지시가 시작되면 설비 기동,
+        # 마지막 작업지시를 끝내고 할 일이 없으면 정지(대기). 작업지시 없이 사람이 기동한 운전
+        # (실습 · 시험 생산)은 막지 않습니다 — 그 실적은 작업지시가 생길 때까지 보류됩니다.
+        self.command = command
+        self.line_state = line_state or (lambda: "IDLE")
+        self._had_work = False
         self.inbox: queue.Queue[dict[str, Any]] = queue.Queue()
         self.pending: deque[dict[str, Any]] = deque()
         self._defect_reported = 0
@@ -47,6 +55,7 @@ class MesLink:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._next_sync = 0.0
+        self._retry_at = 0.0  # 보류 항목 재시도 시각
         self.current_work_order: str | None = None
         self.current_item: str | None = None
 
@@ -76,6 +85,9 @@ class MesLink:
                 self.pending.append(self.inbox.get_nowait())
             except queue.Empty:
                 break
+        # 보류된 항목(예: 작업오더 없는 실적)은 매 틱이 아니라 동기화 주기마다 다시 시도(HTTP 부하 방지)
+        if self.clock() < self._retry_at:
+            return
         for _ in range(len(self.pending)):
             item = self.pending.popleft()
             try:
@@ -84,8 +96,10 @@ class MesLink:
                 self.notify("MES", self.line_code, f"MES 연동 오류(재시도 예정): {exc}")
                 ok = False
             if not ok:
+                # 뒤로 보내 다른 항목(예: 정비 요청)은 막지 않고, 다음 동기화 주기에 다시 시도
                 self.pending.append(item)
-                break  # 순서 보장
+                self._retry_at = self.clock() + SYNC_PERIOD_S
+                break
 
     def start(self, period_s: float = 1.0) -> None:
         def loop() -> None:
@@ -116,6 +130,15 @@ class MesLink:
         wo = self._running()
         if wo is None and self.cfg.get("reporting.auto_start_work_order", True):
             wo = self._start_next()
+        follow = self.command is not None and self.cfg.get("reporting.follow_work_orders", True)
+        idle = wo is None and self._had_work and not self.pending
+        if follow and idle and self.line_state() == "RUNNING":
+            self._had_work = False
+            self.notify("MES", self.line_code, "작업지시를 모두 마쳐 설비를 정지(대기)합니다.")
+            assert self.command is not None
+            self.command("stop")
+        if wo is not None:
+            self._had_work = True
         wo_no = str(wo["wo_no"]) if wo else None
         item = wo.get("item_code") if wo else None
         if wo_no != self.current_work_order:
@@ -141,9 +164,16 @@ class MesLink:
                                params={"cell_no": self.cell})
             if r.status_code < 300:  # 다른 설비가 먼저 가져갔으면 409 → 다음 후보
                 self.notify("MES", self.line_code,
-                            f"작업오더 시작: {wo['wo_no']} ({wo.get('item_code')} "
+                            f"작업지시 시작: {wo['wo_no']} ({wo.get('item_code')} "
                             f"{wo['target_qty']}박스) → 설비 #{self.cell}")
                 started: dict[str, Any] = r.json()
+                if wo.get("item_code") and wo.get("item_code") != self.current_item:
+                    self.current_item = wo.get("item_code")
+                    self.on_product(self.current_item)  # 기동 전에 공급 색부터 전환
+                if self.command is not None and self.cfg.get("reporting.follow_work_orders",
+                                                             True) \
+                        and self.line_state() in ("IDLE", "READY"):
+                    self.command("start")
                 return started
         return None
 
@@ -208,7 +238,8 @@ class MesLink:
 
     def _ship(self, wo_no: str, lot_no: str, qty: int) -> None:
         plan = next((p for p in self.peer.get("/api/erp/plans").json()
-                     if p["work_order_no"] == wo_no), None)
+                     if p["work_order_no"] == wo_no or wo_no in (p.get("work_order_nos") or [])),
+                    None)
         if plan is None or plan["sales_order_line_id"] is None:
             return
         line_id = plan["sales_order_line_id"]

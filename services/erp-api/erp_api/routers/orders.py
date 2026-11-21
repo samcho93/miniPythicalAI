@@ -41,11 +41,13 @@ def create_order(body: OrderIn, db: DbDep, actor: ActorDep) -> SalesOrder:
         customer_id=customer.id,
         status=OrderStatus.OPEN,
         due_date=body.due_date,
-        lines=[
-            SalesOrderLine(item_id=get_item_by_code(db, ln.item_code).id, qty=ln.qty)
-            for ln in body.lines
-        ],
+        priority=body.priority,
+        lines=[],
     )
+    for ln in body.lines:
+        item = get_item_by_code(db, ln.item_code)
+        price = ln.unit_price if ln.unit_price is not None else item.unit_cost
+        order.lines.append(SalesOrderLine(item_id=item.id, qty=ln.qty, unit_price=price))
     db.add(order)
     db.flush()
     order.order_no = final_no("SO", order.id)

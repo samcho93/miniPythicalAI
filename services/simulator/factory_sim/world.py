@@ -224,6 +224,8 @@ class SimUr:
         self.busy = False
         self.done = False
         self.holding_box = False
+        # 2지 평행 그리퍼(열린 트레이를 양쪽 벽에서 집음): OPEN → CLOSING → CLOSED → OPENING → OPEN
+        self.gripper = "OPEN"
         self.program_state = "PLAYING"
         self.velocity: Vec = np.zeros(6)
 
@@ -275,10 +277,16 @@ class SimUr:
             return
         before = self.motion.pos.copy()
         for tag in self.motion.step(dt):
-            if tag == "gripped":
+            if tag == "grip_start":
+                self.gripper = "CLOSING"
+            elif tag == "gripped":
                 self.holding_box, sim.ur_box_present = True, False
+                self.gripper = "CLOSED"
+            elif tag == "release_start":
+                self.gripper = "OPENING"
             elif tag == "released":
                 self.holding_box = False
+                self.gripper = "OPEN"
                 sim.crate_count += 1
             elif tag == "home":
                 self.busy, self.done = False, True
@@ -288,11 +296,11 @@ class SimUr:
         c, m = self.cycle, self.motion
         place = self.p_place[level]
         q = self._move(c["approach_s"] * 0.6, self.p_home, self.p_above_pick, self.q_home)
-        q = self._move(c["approach_s"] * 0.4, self.p_above_pick, self.p_pick, q)
+        q = self._move(c["approach_s"] * 0.4, self.p_above_pick, self.p_pick, q, "grip_start")
         m.push(c["grip_s"], q, "gripped")
         q = self._move(0.4, self.p_pick, self.p_above_pick, q)
         q = self._move(c["transfer_s"], self.p_above_pick, self.p_above_place, q)
-        q = self._move(0.5, self.p_above_place, place, q)
+        q = self._move(0.5, self.p_above_place, place, q, "release_start")
         m.push(c["release_s"], q, "released")
         q = self._move(0.4, place, self.p_above_place, q)
         self._move(c["return_s"], self.p_above_place, self.p_home, q, "home")

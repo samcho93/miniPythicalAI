@@ -1,9 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type FormEvent } from 'react';
-import { Badge, Card, DataTable, ErrorNote, Field, QueryState, Tabs } from '../components/ui';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AssistantDock } from '../components/Ai';
+import { Badge, Card, DataTable, ErrorNote, Field, QueryState } from '../components/ui';
 import { errorMessage, get, post } from '../lib/api';
 import { fmtNum, fmtTime, label } from '../lib/format';
-import { useAction } from '../lib/hooks';
+import { useAction, useEmbed } from '../lib/hooks';
+import { COLORS, colorOfItem } from '../twin/cells';
+import { MaterialsModule } from './erp/Materials';
+import { ErpOverview } from './erp/Overview';
+import { SchedulesModule } from './erp/Schedules';
+import { IntegrationGraph } from './shared/IntegrationGraph';
 
 interface Item {
   id: number;
@@ -11,6 +18,10 @@ interface Item {
   name: string;
   item_type: string;
   uom: string;
+  color?: string | null;
+  unit_cost?: number;
+  safety_stock?: number;
+  lead_time_days?: number;
 }
 interface Bom {
   id: number;
@@ -28,6 +39,7 @@ interface OrderLine {
   item_id: number;
   qty: number;
   shipped_qty: number;
+  unit_price?: number;
 }
 interface Order {
   id: number;
@@ -35,6 +47,7 @@ interface Order {
   customer_id: number;
   status: string;
   due_date: string | null;
+  priority?: number;
   created_at: string;
   lines: OrderLine[];
 }
@@ -53,17 +66,6 @@ interface Txn {
   ref_no: string | null;
   note: string | null;
   ts: string;
-}
-interface Plan {
-  id: number;
-  plan_no: string;
-  sales_order_line_id: number | null;
-  item_id: number;
-  planned_qty: number;
-  produced_qty: number;
-  status: string;
-  work_order_no: string | null;
-  created_at: string;
 }
 interface Shipment {
   id: number;
@@ -164,10 +166,23 @@ function MasterTab() {
             rows={items.rows}
             rowKey={(r) => r.id}
             columns={[
-              { head: '코드', cell: (r) => r.code },
+              {
+                head: '코드',
+                cell: (r) => (
+                  <>
+                    {r.color && (
+                      <i className="swatch" style={{ background: COLORS[r.color]?.hex }} />
+                    )}{' '}
+                    {r.code}
+                  </>
+                ),
+              },
               { head: '품명', cell: (r) => r.name },
               { head: '유형', cell: (r) => label(r.item_type) },
               { head: '단위', cell: (r) => r.uom },
+              { head: '단가(원)', cell: (r) => fmtNum(r.unit_cost ?? 0), num: true },
+              { head: '안전재고', cell: (r) => fmtNum(r.safety_stock ?? 0), num: true },
+              { head: '리드타임', cell: (r) => `${r.lead_time_days ?? 0}일` },
             ]}
           />
         </QueryState>
@@ -234,24 +249,32 @@ function MasterTab() {
 }
 
 // ---------------------------------------------------------------- 수주
-function OrdersTab() {
+function OrdersTab({ go }: { go: (m: string) => void }) {
   const orders = useList<Order>('erp-orders', '/api/erp/orders');
   const customers = useList<Customer>('erp-customers', '/api/erp/customers', 15000);
   const items = useItemLookup();
   const finished = items.rows.filter((i) => i.item_type === 'FINISHED');
-  const [form, setForm] = useState({ customer_code: '', item_code: '', qty: 10, due_date: '' });
+  const [form, setForm] = useState({
+    customer_code: '',
+    item_code: '',
+    qty: 10,
+    due_date: '',
+    priority: 3,
+  });
   const add = useAction(
     (f: typeof form) =>
       post('/api/erp/orders', {
         customer_code: f.customer_code,
         due_date: f.due_date || null,
+        priority: f.priority,
         lines: [{ item_code: f.item_code, qty: f.qty }],
       }),
-    ['erp-orders'],
+    ['erp-orders', 'erp-summary'],
   );
   const makePlan = useAction(
-    (lineId: number) => post('/api/erp/plans', { sales_order_line_id: lineId }),
-    ['erp-plans'],
+    (orderId: number) => post('/api/erp/schedules/from-orders', { order_ids: [orderId] }),
+    ['erp-schedules'],
+    () => go('plans'),
   );
   const customerName = (id: number) => customers.rows.find((c) => c.id === id)?.name ?? `#${id}`;
 
@@ -309,6 +332,19 @@ function OrdersTab() {
               onChange={(e) => setForm({ ...form, due_date: e.target.value })}
             />
           </Field>
+          <Field label="우선순위">
+            <select
+              value={form.priority}
+              onChange={(e) => setForm({ ...form, priority: Number(e.target.value) })}
+            >
+              {[1, 2, 3, 4, 5].map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                  {p === 1 ? ' 긴급' : ''}
+                </option>
+              ))}
+            </select>
+          </Field>
           <button className="btn-primary" disabled={add.pending}>
             수주 등록
           </button>
@@ -324,24 +360,43 @@ function OrdersTab() {
             columns={[
               { head: '수주번호', cell: (r) => r.o.order_no },
               { head: '고객', cell: (r) => customerName(r.o.customer_id) },
-              { head: '품목', cell: (r) => items.code(r.l.item_id) },
+              {
+                head: '품목',
+                cell: (r) => {
+                  const code = items.code(r.l.item_id);
+                  const c = colorOfItem(code);
+                  return (
+                    <>
+                      {c && <i className="swatch" style={{ background: COLORS[c]?.hex }} />} {code}
+                    </>
+                  );
+                },
+              },
               { head: '수량', cell: (r) => fmtNum(r.l.qty), num: true },
               { head: '출고', cell: (r) => fmtNum(r.l.shipped_qty), num: true },
+              {
+                head: '금액(원)',
+                cell: (r) => fmtNum(r.l.qty * (r.l.unit_price ?? 0)),
+                num: true,
+              },
+              { head: '우선', cell: (r) => r.o.priority ?? 3 },
               { head: '납기', cell: (r) => r.o.due_date ?? '-' },
               { head: '상태', cell: (r) => <Badge code={r.o.status} /> },
               { head: '등록', cell: (r) => fmtTime(r.o.created_at) },
               {
                 head: '',
-                cell: (r) => (
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    disabled={makePlan.pending || r.l.shipped_qty >= r.l.qty}
-                    onClick={() => makePlan.run(r.l.id)}
-                  >
-                    생산계획 생성
-                  </button>
-                ),
+                cell: (r) =>
+                  r.o.lines[0]?.id === r.l.id ? (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      disabled={makePlan.pending || r.o.status === 'SHIPPED'}
+                      onClick={() => makePlan.run(r.o.id)}
+                      title="이 수주의 잔량으로 생산계획서를 만듭니다"
+                    >
+                      생산계획서로 →
+                    </button>
+                  ) : null,
               },
             ]}
           />
@@ -443,91 +498,6 @@ function InventoryTab() {
         </QueryState>
       </Card>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------- 생산계획
-function PlansTab() {
-  const plans = useList<Plan>('erp-plans', '/api/erp/plans', 3000);
-  const items = useItemLookup();
-  const finished = items.rows.filter((i) => i.item_type === 'FINISHED');
-  const [form, setForm] = useState({ item_code: '', planned_qty: 10 });
-  const add = useAction((f: typeof form) => post('/api/erp/plans', f), ['erp-plans']);
-  const release = useAction(
-    (id: number) => post(`/api/erp/plans/${id}/release`),
-    ['erp-plans', 'erp-orders', 'mes-work-orders'],
-  );
-  return (
-    <Card title="생산계획">
-      <p className="muted small">
-        수주 기준 계획은 「수주」 탭의 “생산계획 생성”으로 만듭니다. 아래는 수주 없이 품목을 직접
-        지정하는 계획입니다.
-      </p>
-      <form
-        className="form-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          add.run(form);
-        }}
-      >
-        <Field label="품목">
-          <select
-            required
-            value={form.item_code}
-            onChange={(e) => setForm({ ...form, item_code: e.target.value })}
-          >
-            <option value="">선택</option>
-            {finished.map((i) => (
-              <option key={i.id} value={i.code}>
-                {i.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="계획 수량(박스)">
-          <input
-            type="number"
-            min={1}
-            style={{ width: 110 }}
-            value={form.planned_qty}
-            onChange={(e) => setForm({ ...form, planned_qty: Number(e.target.value) })}
-          />
-        </Field>
-        <button className="btn-primary" disabled={add.pending}>
-          계획 등록
-        </button>
-      </form>
-      <ErrorNote message={add.error ?? release.error} />
-      <QueryState loading={plans.loading} error={plans.error} empty={plans.rows.length === 0}>
-        <DataTable
-          rows={plans.rows}
-          rowKey={(r) => r.id}
-          columns={[
-            { head: '계획번호', cell: (r) => r.plan_no },
-            { head: '품목', cell: (r) => items.code(r.item_id) },
-            { head: '계획', cell: (r) => fmtNum(r.planned_qty), num: true },
-            { head: '생산', cell: (r) => fmtNum(r.produced_qty), num: true },
-            { head: '상태', cell: (r) => <Badge code={r.status} /> },
-            { head: '작업오더', cell: (r) => r.work_order_no ?? '-' },
-            { head: '등록', cell: (r) => fmtTime(r.created_at) },
-            {
-              head: '',
-              cell: (r) =>
-                r.status === 'DRAFT' ? (
-                  <button
-                    type="button"
-                    className="btn-sm btn-primary"
-                    disabled={release.pending}
-                    onClick={() => release.run(r.id)}
-                  >
-                    MES 전송
-                  </button>
-                ) : null,
-            },
-          ]}
-        />
-      </QueryState>
-    </Card>
   );
 }
 
@@ -642,31 +612,77 @@ function ShipmentsTab() {
   );
 }
 
-type TabId = 'orders' | 'plans' | 'shipments' | 'inventory' | 'master';
+const MODULES = [
+  { id: 'overview', label: '개요', icon: '▦' },
+  { id: 'orders', label: '영업 · 수주', icon: '₩' },
+  { id: 'plans', label: '생산계획 · 배정', icon: '▤' },
+  { id: 'materials', label: '자재(MRP) · 구매', icon: '⛁' },
+  { id: 'inventory', label: '재고', icon: '▣' },
+  { id: 'shipments', label: '출고', icon: '⇪' },
+  { id: 'master', label: '기준정보', icon: '⚙' },
+  { id: 'graph', label: 'ERP↔MES 연동', icon: '⇄' },
+] as const;
+type ModuleId = (typeof MODULES)[number]['id'];
+
+export function ModuleNav<T extends string>(props: {
+  title: string;
+  modules: readonly { id: T; label: string; icon: string }[];
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <nav className="module-nav" aria-label={`${props.title} 메뉴`}>
+      <strong className="module-title">{props.title}</strong>
+      {props.modules.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className={m.id === props.value ? 'active' : undefined}
+          aria-current={m.id === props.value ? 'page' : undefined}
+          onClick={() => props.onChange(m.id)}
+        >
+          <span aria-hidden="true">{m.icon}</span> {m.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
 
 export function ErpPage() {
-  const [tab, setTab] = useState<TabId>('orders');
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('m');
+  const m: ModuleId = MODULES.some((x) => x.id === raw) ? (raw as ModuleId) : 'overview';
+  const go = (id: string) =>
+    setParams(
+      (p) => {
+        p.set('m', id);
+        return p;
+      },
+      { replace: true },
+    );
+  const title = MODULES.find((x) => x.id === m)!.label;
+  const embed = useEmbed();
   return (
-    <div>
-      <div className="page-head">
-        <h1>ERP</h1>
+    <div className="module-layout">
+      <ModuleNav title="ERP" modules={MODULES} value={m} onChange={go} />
+      <div className="module-body">
+        <div className="page-head">
+          <h1>ERP · {title}</h1>
+          <Link className="btn-sm" to="/ai-plan">
+            ✦ AI 로 생산계획 구성하기
+          </Link>
+        </div>
+        {m === 'overview' && <ErpOverview go={go} />}
+        {m === 'orders' && <OrdersTab go={go} />}
+        {m === 'plans' && <SchedulesModule />}
+        {m === 'materials' && <MaterialsModule />}
+        {m === 'shipments' && <ShipmentsTab />}
+        {m === 'inventory' && <InventoryTab />}
+        {m === 'master' && <MasterTab />}
+        {m === 'graph' && <IntegrationGraph />}
       </div>
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'orders', label: '수주' },
-          { id: 'plans', label: '생산계획' },
-          { id: 'shipments', label: '출고' },
-          { id: 'inventory', label: '재고' },
-          { id: 'master', label: '품목·BOM' },
-        ]}
-      />
-      {tab === 'orders' && <OrdersTab />}
-      {tab === 'plans' && <PlansTab />}
-      {tab === 'shipments' && <ShipmentsTab />}
-      {tab === 'inventory' && <InventoryTab />}
-      {tab === 'master' && <MasterTab />}
+      {/* AI 도우미는 개별 창에서만(2분할 안에서는 숨김) */}
+      {!embed && <AssistantDock channel="ERP" />}
     </div>
   );
 }

@@ -47,6 +47,9 @@ class Stack:
 def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     url = f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
     monkeypatch.setenv("DATABASE_URL", url)
+    # 실제로 등록한 AI 키(data/ai_key.bin)를 테스트가 쓰지 않게 — 외부 호출 없음
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "secrets"))
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     reset_engine()
     command.upgrade(alembic_config(), "head")
     yield url

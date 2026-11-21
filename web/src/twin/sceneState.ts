@@ -27,6 +27,8 @@ export interface SceneState {
     joints: number[];
     safety: LineSnapshot['ur']['safety'];
     heldBox: Vec3 | null;
+    /** 그리퍼 닫힘 목표(닫는 중 포함) */
+    gripClosed: boolean;
   };
   crate: { visible: boolean; pos: Vec3; stack: Vec3[]; full: boolean; shipping: boolean };
   /** 벨트 표면 이동 거리(m) — 텍스처 오프셋용 */
@@ -120,7 +122,16 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
       visible: snap.box.ur_pick_present,
       pos: [cfg.box.ur_pick_pos[0], cfg.box.ur_pick_pos[1], cfg.box.stand_z + boxH / 2],
     },
-    ur: { ...ur, joints: snap.ur.joints, safety: snap.ur.safety, heldBox },
+    ur: {
+      ...ur,
+      joints: snap.ur.joints,
+      safety: snap.ur.safety,
+      heldBox,
+      gripClosed:
+        snap.ur.gripper && snap.ur.gripper !== 'UNKNOWN'
+          ? snap.ur.gripper === 'CLOSING' || snap.ur.gripper === 'CLOSED'
+          : snap.ur.holding_box,
+    },
     crate: {
       visible: snap.crate.present,
       pos: [crateX, crateY, 0],

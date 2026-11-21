@@ -74,6 +74,12 @@ def equipment_label(code: str) -> str:
     return f"{ROLE_KO[p[0]]} #{p[1]}" if p else code
 
 
+def equipment_name(code: str) -> str:
+    """정식 이름: '공급 컨베이어 #2'."""
+    p = parse_code(code)
+    return f"{ROLES[p[0]][1]} #{p[1]}" if p else code
+
+
 def fault_equipment(fault_type: str, cell: int) -> str:
     return eq_code(FAULT_ROLE[fault_type], cell)
 

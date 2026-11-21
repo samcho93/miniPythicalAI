@@ -2,7 +2,7 @@
 // 실제 서버(services/*)와 같은 경로 · JSON 모양으로 응답해 화면 코드는 그대로 씁니다.
 // 라인은 demo/line.ts 의 공용 시뮬레이션이고, 적재함이 출고될 때마다 실제 서버의 mes_link 와 같은 규칙으로
 // MES 실적 · LOT 계보 · 품질 → ERP 입고 · 백플러시 · 출고 확정을 반영합니다.
-// 상태는 localStorage 에 두어 탭 · /all iframe 이 같은 데이터를 봅니다. 교육용 데모이며 서버 로직을 대신하지 않습니다.
+// 상태는 localStorage 에 두어 탭 · 2분할 iframe 이 같은 데이터를 봅니다. 교육용 데모이며 서버 로직을 대신하지 않습니다.
 import { DEFAULT_LINE_CONFIG } from '../twin/config';
 import type { LineSnapshot } from '../twin/types';
 import { demoLine } from './line';

@@ -8,7 +8,7 @@
    2) 파이썬 가상환경(.venv) · 패키지, 웹 패키지 설치(바뀐 경우에만)
    3) 웹 화면 빌드(web\dist, 소스가 바뀐 경우에만)
    4) DB 준비(마이그레이션 + 기준정보). 모든 데이터는 data\ 폴더(SQLite · 이미지 · 파형 · 모델)
-   5) 통합 서버 실행(API + 화면 + 시뮬레이터, 한 포트) → 브라우저로 /all 열기. 끄려면 Ctrl+C
+   5) 통합 서버 실행(API + 화면 + 시뮬레이터, 한 포트) → 브라우저로 /site(현장 2분할) 열기. 끄려면 Ctrl+C
 
   사용: run.bat [포트] [-Lan] [-Rebuild] [-NoLaunch]   (기본 포트 9845, 사용 중이면 9846~9865)
         -Lan       같은 네트워크의 다른 PC(강의실)에서도 접속 허용(0.0.0.0)
@@ -191,7 +191,7 @@ if ($Demo) {
     Copy-Item dist-demo\index.html dist-demo\404.html -Force
     Remove-Item Env:VITE_DEMO, Env:VITE_BASE
     if ($NoLaunch) { Write-Host '    점검 모드: 실행은 건너뜁니다'; exit 0 }
-    & npx.cmd vite preview --outDir dist-demo --port 4173 --open /all
+    & npx.cmd vite preview --outDir dist-demo --port 4173 --open /dashboard
   } finally { Pop-Location }
   exit 0
 }
@@ -260,18 +260,18 @@ if ($Port -eq 0) {
 $env:PORT = "$Port"
 $hostAddr = if ($Lan) { '0.0.0.0' } else { '127.0.0.1' }
 $url = "http://localhost:$Port"
-Write-Step '5/5' "서버 실행: $url  (화면 /all · /dashboard · /erp · /mes · /line, API 문서 /docs)"
+Write-Step '5/5' "서버 실행: $url  (화면 /dashboard · /line · /site · /erp · /mes · /ops, API 문서 /docs)"
 Write-Host "    데이터: $Root\data   끄려면 이 창에서 Ctrl+C" -ForegroundColor Yellow
 if ($Lan) { Write-Host '    -Lan: 같은 네트워크의 다른 PC 에서 http://<이 PC의 IP>:' $Port ' 로 접속(방화벽 허용 필요)' }
 if ($NoLaunch) { Write-Host "    점검 모드: 실행은 건너뜁니다(포트 $Port)"; exit 0 }
 
-# 서버가 준비되면 기본 브라우저로 /all 을 엽니다(별도 숨김 프로세스, 최대 3분 대기).
+# 서버가 준비되면 기본 브라우저로 /site(현장 2분할)를 엽니다(별도 숨김 프로세스, 최대 3분 대기).
 # 준비 확인은 127.0.0.1 로 합니다: Windows PowerShell 은 localhost 를 IPv6(::1)로 먼저 시도하는데
 # 서버는 IPv4(127.0.0.1)에서만 받으므로, localhost 로 확인하면 매번 시간 초과가 나 브라우저가 열리지 않았습니다.
 $readyUrl = "http://127.0.0.1:$Port/health/ready"
-$open = "for(`$i=0;`$i -lt 180;`$i++){try{Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 '$readyUrl'|Out-Null;Start-Process '$url/all';break}catch{Start-Sleep 1}}"
+$open = "for(`$i=0;`$i -lt 180;`$i++){try{Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 '$readyUrl'|Out-Null;Start-Process '$url/site';break}catch{Start-Sleep 1}}"
 if ($env:MINIFACTORY_NO_BROWSER -ne '1') {
-  Write-Host "    서버가 준비되면 브라우저가 자동으로 열립니다: $url/all" -ForegroundColor Green
+  Write-Host "    서버가 준비되면 브라우저가 자동으로 열립니다: $url/site" -ForegroundColor Green
   Start-Process -WindowStyle Hidden powershell -ArgumentList '-NoProfile', '-Command', $open | Out-Null
 }
 & $venvPy -m uvicorn factory_app.main:app --host $hostAddr --port $Port

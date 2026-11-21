@@ -127,3 +127,26 @@ POST /api/erp/inventory/production-receipts
 - 출력 형식 `MaintenanceAdvice`: summary, urgency(LOW/MEDIUM/HIGH), likely_causes[], recommended_actions[], checks_before_restart[], notes.
   Claude 는 구조화 출력(JSON 스키마)으로 받고, 실패 · 거절 시 규칙 기반 권고를 대신 저장합니다(status 로 구분).
 - 불변 원칙 4: 권고만 하며 PLC 정지 · 감속 · 안전 회로에는 관여하지 않습니다.
+
+## 13. AI 키 · 에이전트 (`factory_ai/keystore.py`, `factory_ai/llm_client.py`, `factory_app/ai.py`)
+
+- 제공자 결정(`llm_client.resolve`): ① 화면에서 등록한 키 파일 → Claude ② `.env` `LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` → Claude
+  ③ 그 밖 → 규칙 기반. `LLM_PROVIDER=rules` 를 명시하면 키가 있어도 규칙 기반(오프라인 실습).
+  정비 권고 · 예지보전 분석 · ERP/MES 도우미 · AI 생산계획이 모두 같은 결정을 씁니다.
+- 키 보관: PC 하나에 키 하나. `SECRETS_DIR`(기본 `data/`) `ai_key.bin`, Windows 는 DPAPI(현재 사용자)로 암호화, 그 밖 OS 는 소유자 전용 권한.
+  API · 로그 · 감사 로그에는 가린 값(`sk-ant-api…AbCd`)만 남깁니다.
+- 에이전트: Claude 도구 사용 루프(최대 8회, adaptive thinking). 도구는 자기 자신(peer)으로 HTTP 를 보내 서비스 경계를 유지합니다.
+  채널별 도구: ERP(요약 · 수주 · 재고 · MRP · 계획서 · 작업지시 · 설비 상태), MES(작업지시 · 디스패치 · OEE · 알람/정비 · 설비 상태),
+  PLAN(조회 + `create_schedule_draft` · `reallocate_schedule`). 키가 없거나 호출이 실패하면 규칙 기반 응답(키워드 조회, 계획 문장 해석).
+- 대화는 `ai_conversation`(채널 · 메시지 · 사용 도구 · 만든 계획서 id), 진단은 `pdm_analysis`(입력 컨텍스트 · 결과 · 메모 · 토큰)에 남습니다.
+
+## 14. 3D 조작반 · HMI · 그리퍼
+
+- 조작반 버튼(기동 · 정지 · 리셋)은 3D 에서 클릭하면 확인 대화상자 → `POST /api/line/commands`(감사 로그). 로봇을 움직이는 조작은 없습니다.
+- 비상정지 버튼(버섯형, 누르면 잠김): 시뮬레이션에서는 `/sim/io estop` 가상 입력을 끊고/복귀시킵니다. 해제 후 리셋 · 기동이 필요합니다.
+  실장비 모드에서는 웹이 안전 회로를 대신할 수 없으므로 현장 버튼을 쓰도록 안내하고, 소프트웨어 정지 명령만 보낼 수 있습니다(불변 원칙 2).
+- HMI 모니터: 상태 줄 + 카메라 A(검출) · B(예지보전) 2분할. 서버 모드는 선택한 설비만 `/api/line/cameras/{a|b}/snapshot` 을 0.7초마다 받고,
+  목 모드 · 정적 데모는 합성 영상을 그립니다.
+- UR 그리퍼: 2지 평행 그리퍼가 열린 트레이의 긴 벽 바깥을 집습니다. `UrState.gripper` = OPEN → CLOSING(파지 시간) → CLOSED(박스 들기)
+  → OPENING(놓기) → OPEN. 실장비는 그리퍼 I/O 확정 전까지 `UNKNOWN`(화면은 `holding_box` 로 대신 표시).
+

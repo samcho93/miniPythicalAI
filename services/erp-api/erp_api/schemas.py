@@ -15,6 +15,10 @@ class ItemIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     item_type: ItemType
     uom: str = Field(default="EA", max_length=10)
+    color: str | None = Field(default=None, max_length=10)
+    unit_cost: int = Field(default=0, ge=0)
+    safety_stock: int = Field(default=0, ge=0)
+    lead_time_days: int = Field(default=0, ge=0)
 
 
 class ItemOut(Orm):
@@ -23,6 +27,10 @@ class ItemOut(Orm):
     name: str
     item_type: str
     uom: str
+    color: str | None = None
+    unit_cost: int = 0
+    safety_stock: int = 0
+    lead_time_days: int = 0
 
 
 class BomIn(BaseModel):
@@ -53,11 +61,13 @@ class CustomerOut(Orm):
 class OrderLineIn(BaseModel):
     item_code: str
     qty: int = Field(gt=0)
+    unit_price: int | None = Field(default=None, ge=0, description="없으면 품목 단가")
 
 
 class OrderIn(BaseModel):
     customer_code: str
     due_date: date | None = None
+    priority: int = Field(default=3, ge=1, le=5)
     lines: list[OrderLineIn] = Field(min_length=1)
 
 
@@ -66,6 +76,7 @@ class OrderLineOut(Orm):
     item_id: int
     qty: int
     shipped_qty: int
+    unit_price: int = 0
 
 
 class OrderOut(Orm):
@@ -74,6 +85,7 @@ class OrderOut(Orm):
     customer_id: int
     status: str
     due_date: date | None
+    priority: int = 3
     created_at: datetime
     lines: list[OrderLineOut]
 
@@ -123,12 +135,16 @@ class PlanIn(BaseModel):
 class PlanOut(Orm):
     id: int
     plan_no: str
+    schedule_id: int | None = None
     sales_order_line_id: int | None
     item_id: int
     planned_qty: int
     produced_qty: int
+    priority: int = 3
+    due_date: date | None = None
     status: str
     work_order_no: str | None
+    work_order_nos: list[str] | None = None
     created_at: datetime
 
 

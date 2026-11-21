@@ -8,7 +8,7 @@
 """
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import joblib
@@ -184,3 +184,37 @@ def train_models(
                 None, {"model": clf, "feature_names": names},
             ))
     return out
+
+
+def auto_bootstrap(db: Session, store: ObjectStore, now: datetime, codes: list[str],
+                   min_normal: int = 120, lookback_min: float = 60.0) -> list[str]:
+    """운영 모델이 없는 설비를 정상 데이터로 자동 학습 · 운영 등록합니다(정상 데이터만으로 시작).
+
+    대상 설비마다 최근 lookback_min 분의 운전 중 정상 윈도우가 min_normal 개 이상이면 데이터셋을 만들고
+    학습해 운영(PRODUCTION)으로 올립니다. 설비를 늘린 직후에도 데이터가 모이면 스스로 시작됩니다.
+    """
+    done: list[str] = []
+    end = as_utc(now)
+    start = end - timedelta(minutes=lookback_min)
+    for code in codes:
+        eq = db.scalar(select(Equipment).where(Equipment.code == code))
+        if eq is None or db.scalar(select(ModelRegistry.id).where(
+                ModelRegistry.equipment_id == eq.id, ModelRegistry.kind == "anomaly",
+                ModelRegistry.status == "PRODUCTION")) is not None:
+            continue
+        n_normal = db.scalar(select(func.count()).select_from(FeatureWindow).where(
+            FeatureWindow.equipment_id == eq.id, FeatureWindow.label == "normal",
+            FeatureWindow.ts_end >= start)) or 0
+        if n_normal < min_normal:
+            continue
+        ds = create_dataset(db, f"auto-{code}-{end:%Y%m%d-%H%M%S}", start, end, [code])
+        made = train_models(db, store, ds)
+        for m in made:
+            for other in db.scalars(select(ModelRegistry).where(
+                    ModelRegistry.name == m.name, ModelRegistry.status == "PRODUCTION")):
+                other.status = "ARCHIVED"
+            m.status = "PRODUCTION"
+        db.commit()
+        if made:
+            done.append(code)
+    return done

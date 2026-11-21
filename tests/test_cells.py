@@ -91,3 +91,27 @@ def test_cell_count_change_and_per_cell_fault(plant: Plant) -> None:
     r = p.client.post("/sim/faults", json={"fault_type": "bearing", "severity": 0.8, "cell": 2})
     assert r.status_code == 201 and r.json()["equipment_code"] == "CONV-02"
     assert p.runtime.cell(2).sim.faults and not p.runtime.cell(1).sim.faults
+
+
+@pytest.mark.e2e
+def test_cell_follows_work_orders(plant: Plant) -> None:
+    """계획 따라 운전: 작업지시가 시작되면 설비가 스스로 기동하고, 마지막 작업지시를 끝내면 정지(대기)."""
+    p = plant
+    p.runtime.advance(0.5)
+    p.client.post("/api/line/commands", json={"command": "stop", "confirm": True, "cell": 0})
+    p.runtime.advance(0.5)
+    state = lambda n: p.client.get("/api/line/state", params={"cell": n}).json()  # noqa: E731
+    assert state(2)["line"]["state"] in ("IDLE", "READY")
+    p.client.post("/api/mes/work-orders", json={
+        "item_code": product_code("GRN"), "target_qty": 5, "cell_no": 2})
+    p.runtime.advance(3)
+    s2 = state(2)
+    assert s2["line"]["state"] == "RUNNING" and s2["product"]["color"] == "GRN"
+    assert state(1)["line"]["state"] in ("IDLE", "READY")  # 작업지시 없는 설비는 그대로 대기
+    p.runtime.advance(80)
+    wo = p.client.get("/api/mes/work-orders", params={"cell_no": 2}).json()[0]
+    assert wo["status"] == "COMPLETED"
+    p.runtime.advance(4)
+    assert state(2)["line"]["state"] in ("IDLE", "READY")
+    events = [e["message"] for e in p.client.get("/api/line/events", params={"cell": 2}).json()]
+    assert any("작업지시를 모두 마쳐" in m for m in events)

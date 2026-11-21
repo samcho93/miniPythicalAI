@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from factory_ai import llm_client
 from factory_ai.infer import FEATURE_KO
 from factory_common.cells import equipment_label
 from factory_common.equipment import FAULT_LABEL_KO
@@ -213,17 +214,18 @@ class AnthropicAdvisor:
     provider = "anthropic"
 
     def __init__(self, model: str = DEFAULT_MODEL, effort: Effort = "medium",
-                 timeout_s: float = 120.0) -> None:
+                 timeout_s: float = 120.0, api_key: str | None = None) -> None:
         self.model = model
         self.effort = effort
         self.timeout_s = timeout_s
+        self.api_key = api_key
 
     def advise(self, ctx: dict[str, Any], prompt: str) -> AdviceResult:
         try:
             import anthropic
         except ImportError:
             return AdviceResult("ERROR", None, error="anthropic 패키지가 설치되어 있지 않습니다.")
-        client = anthropic.Anthropic(timeout=self.timeout_s)
+        client = anthropic.Anthropic(api_key=self.api_key, timeout=self.timeout_s)
         schema = MaintenanceAdvice.model_json_schema()
         schema["additionalProperties"] = False
         try:
@@ -266,11 +268,12 @@ class AnthropicAdvisor:
 
 
 def advisor_from_env() -> Advisor:
-    """LLM_PROVIDER(rules|anthropic), LLM_MODEL, LLM_EFFORT 환경변수(.env)."""
-    provider = os.environ.get("LLM_PROVIDER", "rules").strip().lower()
+    """제공자 결정은 llm_client.resolve(등록한 키 파일 → .env → 규칙). LLM_MODEL, LLM_EFFORT."""
+    provider, key, _ = llm_client.resolve()
     if provider == "anthropic":
-        return AnthropicAdvisor(model=os.environ.get("LLM_MODEL") or DEFAULT_MODEL,
-                                effort=cast(Effort, os.environ.get("LLM_EFFORT") or "medium"))
+        return AnthropicAdvisor(model=llm_client.model_name(),
+                                effort=cast(Effort, os.environ.get("LLM_EFFORT") or "medium"),
+                                api_key=key)
     return RuleAdvisor()
 
 

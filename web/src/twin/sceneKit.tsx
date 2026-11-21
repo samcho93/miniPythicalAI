@@ -3,7 +3,12 @@ import { useFrame } from '@react-three/fiber';
 import { createContext, useContext, useRef, type ReactNode, type RefObject } from 'react';
 import * as THREE from 'three';
 import type { SceneState } from './sceneState';
-import type { LineConfig, Vec3 } from './types';
+import type { LineConfig, LineSnapshot, Vec3 } from './types';
+
+/** 조작반 버튼(3D 클릭 → 확인 대화상자 → 상위 명령 · 감사 로그) */
+export type PanelAction = 'start' | 'stop' | 'reset' | 'estop';
+/** HMI 화면의 카메라 영상: stream = 서버 스냅샷 폴링, synthetic = 합성(목 모드), off = 표시 안 함 */
+export type CameraMode = 'stream' | 'synthetic' | 'off';
 
 export interface TwinCtx {
   cfg: LineConfig;
@@ -12,6 +17,12 @@ export interface TwinCtx {
   cell: number;
   /** 박스 안 · 델타가 든 공작물 재질 — 생산 색(제품)에 맞춰 매 프레임 갱신 */
   pieceMat: THREE.MeshStandardMaterial;
+  /** 보간 전 최신 스냅샷(HMI 합성 카메라용) */
+  snapRef: RefObject<LineSnapshot | null>;
+  cameraMode: CameraMode;
+  /** 설비 화면(포커스) 여부 — 다른 설비는 카메라 갱신을 늦춤 */
+  focused: boolean;
+  onPanel?: (cell: number, action: PanelAction) => void;
 }
 export const Ctx = createContext<TwinCtx | null>(null);
 export const useTwin = (): TwinCtx => {

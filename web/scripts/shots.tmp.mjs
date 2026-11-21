@@ -1,0 +1,15 @@
+import { chromium } from '@playwright/test';
+const out = process.argv[2];
+const browser = await chromium.launch({ channel: 'msedge' });
+const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+const base = 'http://localhost:5173';
+await page.goto(`${base}/dashboard`);
+await page.waitForTimeout(5000);
+await page.screenshot({ path: `${out}/dashboard.png`, fullPage: true });
+await page.goto(`${base}/ops`);
+await page.waitForTimeout(4000);
+await page.screenshot({ path: `${out}/ops.png` });
+console.log('errors', errors);
+await browser.close();

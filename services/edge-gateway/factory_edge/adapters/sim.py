@@ -86,7 +86,7 @@ class SimUrAdapter:
             joints=[round(float(q), 5) for q in ur.motion.pos],
             program_state=ur.program_state,
             program_name=str(self.sim.cfg["ur"]["program_name"]),
-            safety=safety, busy=ur.busy, holding_box=ur.holding_box,
+            safety=safety, busy=ur.busy, holding_box=ur.holding_box, gripper=ur.gripper,
             joint_currents=ur.joint_currents(), joint_temps=temps,
         )
 

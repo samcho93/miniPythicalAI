@@ -1,15 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Badge, Card, DataTable, ErrorNote, Field, QueryState, Tabs } from '../components/ui';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AssistantDock } from '../components/Ai';
+import { Badge, Card, DataTable, ErrorNote, Field, QueryState } from '../components/ui';
 import { errorMessage, get, post } from '../lib/api';
 import { fmtNum, fmtTime, label } from '../lib/format';
-import { useAction } from '../lib/hooks';
+import { useAction, useEmbed } from '../lib/hooks';
+import { COLORS, colorOfItem, equipmentName, parseCode } from '../twin/cells';
+import { ModuleNav } from './ErpPage';
+import { DispatchBoard } from './mes/Dispatch';
+import { IntegrationGraph } from './shared/IntegrationGraph';
 
 interface WorkOrder {
   id: number;
   wo_no: string;
   plan_no: string | null;
   item_id: number;
+  item_code?: string | null;
+  cell_no?: number | null;
+  seq?: number;
+  priority?: number;
+  planned_start?: string | null;
+  planned_end?: string | null;
   target_qty: number;
   good_qty: number;
   defect_qty: number;
@@ -252,20 +264,37 @@ function WorkOrdersTab() {
     ['mes-work-orders'],
   );
   return (
-    <Card title="작업오더 진행 현황">
+    <Card title="작업지시 진행 현황">
       <ErrorNote message={act.error} />
       <QueryState
         loading={wos.loading}
         error={wos.error}
         empty={wos.rows.length === 0}
-        emptyText="작업오더 없음 — ERP 생산계획에서 “MES 전송”을 누르면 생성됩니다."
+        emptyText="작업지시 없음 — ERP 생산계획서에서 “생산 시작”을 누르면 설비별로 생성됩니다."
       >
         <DataTable
           rows={wos.rows}
           rowKey={(r) => r.id}
           columns={[
-            { head: '작업오더', cell: (r) => r.wo_no },
+            { head: '작업지시', cell: (r) => r.wo_no },
+            {
+              head: '품목',
+              cell: (r) => {
+                const c = colorOfItem(r.item_code);
+                return (
+                  <>
+                    {c && <i className="swatch" style={{ background: COLORS[c]?.hex }} />}{' '}
+                    {r.item_code ?? r.item_id}
+                  </>
+                );
+              },
+            },
+            {
+              head: '설비',
+              cell: (r) => (r.cell_no ? `#${r.cell_no} · ${r.seq ?? 0}번` : '미배정'),
+            },
             { head: '생산계획', cell: (r) => r.plan_no ?? '-' },
+            { head: '계획 시작', cell: (r) => fmtTime(r.planned_start) },
             { head: '목표', cell: (r) => fmtNum(r.target_qty), num: true },
             { head: '양품', cell: (r) => fmtNum(r.good_qty), num: true },
             { head: '불량', cell: (r) => fmtNum(r.defect_qty), num: true },
@@ -648,13 +677,18 @@ function EquipmentTab() {
       <Card title="설비 상태">
         <QueryState loading={eq.loading} error={eq.error} empty={eq.rows.length === 0}>
           <DataTable
-            rows={eq.rows}
+            rows={[...eq.rows]
+              .filter((r) => parseCode(r.code))
+              .sort(
+                (a, b) =>
+                  (parseCode(a.code)?.cell ?? 9) - (parseCode(b.code)?.cell ?? 9) || a.id - b.id,
+              )}
             rowKey={(r) => r.id}
             columns={[
+              { head: '설비', cell: (r) => `#${parseCode(r.code)?.cell ?? '-'}` },
               { head: '코드', cell: (r) => r.code },
-              { head: '설비명', cell: (r) => r.name },
+              { head: '설비명', cell: (r) => equipmentName(r.code) },
               { head: '유형', cell: (r) => r.equipment_type },
-              { head: '라인', cell: (r) => r.line_id },
               { head: '상태', cell: (r) => <Badge code={r.state} /> },
             ]}
           />
@@ -857,33 +891,53 @@ function MaintenanceTab() {
   );
 }
 
-type TabId = 'wo' | 'results' | 'lots' | 'quality' | 'equipment' | 'maintenance';
+const MODULES = [
+  { id: 'dispatch', label: '디스패치 보드', icon: '▦' },
+  { id: 'wo', label: '작업지시', icon: '▤' },
+  { id: 'results', label: '생산 실적', icon: '✔' },
+  { id: 'lots', label: 'LOT 추적', icon: '⛓' },
+  { id: 'quality', label: '품질', icon: '◎' },
+  { id: 'equipment', label: '설비 · 알람', icon: '⚙' },
+  { id: 'maintenance', label: '정비 · 예지보전', icon: '🔧' },
+  { id: 'graph', label: 'ERP↔MES 연동', icon: '⇄' },
+] as const;
+type ModuleId = (typeof MODULES)[number]['id'];
 
 export function MesPage() {
-  const [tab, setTab] = useState<TabId>('wo');
+  const [params, setParams] = useSearchParams();
+  const raw = params.get('m');
+  const m: ModuleId = MODULES.some((x) => x.id === raw) ? (raw as ModuleId) : 'dispatch';
+  const go = (id: string) =>
+    setParams(
+      (p) => {
+        p.set('m', id);
+        return p;
+      },
+      { replace: true },
+    );
+  const title = MODULES.find((x) => x.id === m)!.label;
+  const embed = useEmbed();
   return (
-    <div>
-      <div className="page-head">
-        <h1>MES</h1>
+    <div className="module-layout">
+      <ModuleNav title="MES" modules={MODULES} value={m} onChange={go} />
+      <div className="module-body">
+        <div className="page-head">
+          <h1>MES · {title}</h1>
+          <Link className="btn-sm" to="/ai-plan">
+            ✦ AI 로 생산계획 구성하기
+          </Link>
+        </div>
+        {m === 'dispatch' && <DispatchBoard />}
+        {m === 'wo' && <WorkOrdersTab />}
+        {m === 'results' && <ResultsTab />}
+        {m === 'lots' && <LotsTab />}
+        {m === 'quality' && <QualityTab />}
+        {m === 'equipment' && <EquipmentTab />}
+        {m === 'maintenance' && <MaintenanceTab />}
+        {m === 'graph' && <IntegrationGraph />}
       </div>
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'wo', label: '작업오더' },
-          { id: 'results', label: '실적' },
-          { id: 'lots', label: 'LOT 추적' },
-          { id: 'quality', label: '품질' },
-          { id: 'equipment', label: '설비·알람' },
-          { id: 'maintenance', label: '정비' },
-        ]}
-      />
-      {tab === 'wo' && <WorkOrdersTab />}
-      {tab === 'results' && <ResultsTab />}
-      {tab === 'lots' && <LotsTab />}
-      {tab === 'quality' && <QualityTab />}
-      {tab === 'equipment' && <EquipmentTab />}
-      {tab === 'maintenance' && <MaintenanceTab />}
+      {/* AI 도우미는 개별 창에서만(2분할 안에서는 숨김) */}
+      {!embed && <AssistantDock channel="MES" />}
     </div>
   );
 }

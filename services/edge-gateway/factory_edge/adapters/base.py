@@ -31,6 +31,7 @@ class UrStatus:
     safety: str  # NORMAL / PROTECTIVE_STOP / EMERGENCY_STOP / UNKNOWN
     busy: bool
     holding_box: bool
+    gripper: str = "UNKNOWN"  # OPEN / CLOSING / CLOSED / OPENING / UNKNOWN
     joint_currents: list[float] = field(default_factory=lambda: [0.0] * 6)
     joint_temps: list[float] = field(default_factory=lambda: [0.0] * 6)
 

@@ -43,9 +43,13 @@ class RuntimeLike(Protocol):
     def briefs(self) -> list[CellBrief]: ...
     def set_cell_count(self, count: int) -> list[CellBrief]: ...
     def factory_snapshot(self) -> FactorySnapshot: ...
+    pending_faults: list[Any]
+
     def inject_fault(self, fault_type: str, severity: float, duration_s: float | None,
                      ramp_s: float = 0.0, start_severity: float = 0.0, source: str = "manual",
                      cell: int = 1, blind: bool = False) -> Any: ...
+    def schedule_random_fault(self, cell: int | None, role: str | None, blind: bool,
+                              window_s: tuple[float, float], requested_by: str) -> Any: ...
     def clear_fault(self, fault_id: int) -> Any: ...
     def set_io(self, signal: str, value: bool, cell: int = 1) -> dict[str, bool]: ...
 
@@ -295,10 +299,11 @@ def _fault_out(ev: FaultInjectionEvent, code: str, reveal: bool = False) -> dict
 
 
 @sim_router.get("/faults")
-def list_faults(rt: SimDep, db: DbDep) -> list[dict[str, Any]]:
+def list_faults(rt: SimDep, db: DbDep, limit: int = 50) -> list[dict[str, Any]]:
     rows = db.execute(select(FaultInjectionEvent, Equipment.code)
                       .join(Equipment, Equipment.id == FaultInjectionEvent.equipment_id)
-                      .order_by(FaultInjectionEvent.id.desc()).limit(50)).all()
+                      .order_by(FaultInjectionEvent.id.desc())
+                      .limit(min(max(limit, 1), 500))).all()
     return [_fault_out(ev, code) for ev, code in rows]
 
 
@@ -315,6 +320,58 @@ def inject_fault(
         db.commit()
         code = db.get(Equipment, ev.equipment_id)
     return _fault_out(ev, code.code if code else "")
+
+
+class RandomFaultIn(BaseModel):
+    """무작위 고장: 설비 · 대상만 고르고 유형 · 강도 · 진행 · 시각은 서버가 무작위(블라인드)."""
+
+    cell: int | None = Field(default=None, ge=1, le=MAX_CELLS, description="없으면 무작위 설비")
+    target: Literal["CONV", "DELTA"] | None = Field(default=None, description="없으면 무작위")
+    blind: bool = True
+    window_s: tuple[float, float] = Field(default=(5.0, 120.0),
+                                          description="발생 시각 범위(지금부터 초)")
+
+
+@sim_router.post("/faults/random", status_code=202)
+def random_fault(body: RandomFaultIn, rt: SimDep, db: DbDep,
+                 x_actor: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+    actor = decode_actor(x_actor) or "anonymous"
+    if body.cell is not None:
+        cell_of(rt, body.cell)
+    lo, hi = body.window_s
+    if not 0 <= lo <= hi <= 3600:
+        raise HTTPException(422, "발생 시각 범위는 0 ≤ 최소 ≤ 최대 ≤ 3600 초입니다.")
+    pf = rt.schedule_random_fault(body.cell, body.target, body.blind, (lo, hi), actor)
+    # 감사 로그에는 요청 내용만(무작위로 정해진 값은 블라인드라 남기지 않음 — 공개 시 기록)
+    write_audit(db, "simulator", actor, "sim.fault.random", pf.request_id,
+                body.model_dump(mode="json"))
+    db.commit()
+    where = f"설비 #{pf.cell}" if body.cell is not None or not body.blind else "어느 설비"
+    return {"request_id": pf.request_id, "blind": pf.blind,
+            "cell": pf.cell if (body.cell is not None or not pf.blind) else None,
+            "message": f"{where}에 {lo:.0f}~{hi:.0f}초 안에 무작위 고장이 발생합니다."
+            + (" 내용은 정비로 해소하거나 공개하기 전까지 숨겨집니다." if pf.blind else "")}
+
+
+@sim_router.get("/faults/pending")
+def pending_faults(rt: SimDep) -> dict[str, Any]:
+    """예약된 무작위 고장 수(블라인드라 설비 · 내용은 알려 주지 않음)."""
+    return {"count": len(rt.pending_faults)}
+
+
+@sim_router.post("/faults/{fault_id}/reveal")
+def reveal_fault(fault_id: int, rt: SimDep, db: DbDep,
+                 x_actor: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+    """블라인드 고장 내용 공개(교수자 확인용 · 감사 기록)."""
+    ev = db.get(FaultInjectionEvent, fault_id)
+    if ev is None:
+        raise HTTPException(404, "고장 이력을 찾을 수 없습니다.")
+    ev.blind = False
+    write_audit(db, "simulator", decode_actor(x_actor) or "anonymous", "sim.fault.reveal",
+                str(fault_id), {"fault_type": ev.fault_type, "severity": ev.severity})
+    db.commit()
+    code = db.get(Equipment, ev.equipment_id)
+    return _fault_out(ev, code.code if code else "", reveal=True)
 
 
 @sim_router.get("/maintenance-plan")

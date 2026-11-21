@@ -74,6 +74,9 @@ UR_SAFETY: dict[str, Literal["NORMAL", "PROTECTIVE_STOP", "EMERGENCY_STOP", "UNK
     "NORMAL": "NORMAL", "PROTECTIVE_STOP": "PROTECTIVE_STOP",
     "EMERGENCY_STOP": "EMERGENCY_STOP",
 }
+GRIPPER_STATES: dict[str, Literal["OPEN", "CLOSING", "CLOSED", "OPENING", "UNKNOWN"]] = {
+    k: k for k in ("OPEN", "CLOSING", "CLOSED", "OPENING")
+}
 
 
 @dataclass
@@ -531,6 +534,7 @@ class Gateway:
                 program_name=ur.program_name,
                 safety=UR_SAFETY.get(ur.safety, "UNKNOWN"),
                 busy=ur.busy, holding_box=ur.holding_box,
+                gripper=GRIPPER_STATES.get(ur.gripper, "UNKNOWN"),
                 joint_currents=ur.joint_currents, joint_temps=ur.joint_temps,
             ),
             crate=CrateState(state=crate_state, count=t["CRATE_COUNT"],
