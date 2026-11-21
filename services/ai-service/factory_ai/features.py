@@ -174,9 +174,9 @@ def _window_features(
         return float(np.mean(vals)) if vals else 0.0
 
     latest_vis: dict[str, Any] = {}
-    for ts, metrics in vis_events:
-        if as_utc(ts) < window_end:
-            latest_vis = metrics or latest_vis
+    for ts, metrics in vis_events:  # 용도(target)별 최신 측정값을 합침
+        if as_utc(ts) < window_end and metrics:
+            latest_vis.update({k: v for k, v in metrics.items() if v is not None})
     feats: dict[str, float]
     if code == "CONV-01":
         run_current = by_metric.get("current@run") or by_metric.get("current", [0.0])
@@ -184,6 +184,10 @@ def _window_features(
                  "current_std": float(np.std(run_current)),
                  "temp_mean": mean("temp"),
                  "belt_offset_abs": abs(float(latest_vis.get("belt_offset_mm") or 0.0))}
+        # 선택 용도(camera_b.purposes)의 측정값: 켠 경우에만 특징에 포함
+        for vis_key, feat in (("belt_wear_pct", "belt_wear"), ("motor_hotspot_c", "motor_hotspot")):
+            if vis_key in latest_vis:
+                feats[feat] = float(latest_vis[vis_key])
         running_vibs = [v for v in vibs if (v.cond_speed or 0) > 0]
         cond["conveyor_running_ratio"] = float(np.mean([(r.cond_speed or 0) > 0 for r in own]))
         if not running_vibs:

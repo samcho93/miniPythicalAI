@@ -15,8 +15,14 @@ export interface SceneState {
   delta: DeltaPose & { vacuumOn: boolean };
   stationBox: { visible: boolean; pos: Vec3; slots: Vec3[]; full: boolean };
   infeedBox: { visible: boolean; pos: Vec3 };
+  /** 라인 상태·램프·카운터(조작반 · HMI · PLC 표시등용) */
+  line: LineSnapshot['line'];
   urPickBox: { visible: boolean; pos: Vec3 };
-  ur: UrPose & { safety: LineSnapshot['ur']['safety']; heldBox: Vec3 | null };
+  ur: UrPose & {
+    joints: number[];
+    safety: LineSnapshot['ur']['safety'];
+    heldBox: Vec3 | null;
+  };
   crate: { visible: boolean; pos: Vec3; stack: Vec3[]; full: boolean; shipping: boolean };
   /** 벨트 표면 이동 거리(m) — 텍스처 오프셋용 */
   beltTravel: number;
@@ -101,7 +107,7 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
       visible: snap.box.ur_pick_present,
       pos: [cfg.box.ur_pick_pos[0], cfg.box.ur_pick_pos[1], cfg.box.stand_z + boxH / 2],
     },
-    ur: { ...ur, safety: snap.ur.safety, heldBox },
+    ur: { ...ur, joints: snap.ur.joints, safety: snap.ur.safety, heldBox },
     crate: {
       visible: snap.crate.present,
       pos: [crateX, crateY, 0],
@@ -109,6 +115,7 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
       full: snap.crate.state === 'FULL' || snap.crate.state === 'SHIPPING',
       shipping: snap.crate.state === 'SHIPPING',
     },
+    line: snap.line,
     beltTravel: snap.conveyor.encoder / cfg.conveyor.encoder_counts_per_m,
     running: snap.conveyor.running,
   };

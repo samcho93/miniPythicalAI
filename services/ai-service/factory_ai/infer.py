@@ -35,6 +35,7 @@ FEATURE_KO = {
     "current_mean": "전류 평균", "current_std": "전류 변동", "temp_mean": "온도",
     "belt_offset_abs": "벨트 사행", "vacuum_mean": "진공압", "pick_fail_rate": "픽 실패율",
     "pad_contamination": "흡착 패드 오염", "air_pressure_mean": "공급 에어압",
+    "belt_wear": "벨트 마모(비전)", "motor_hotspot": "모터 핫스팟(열화상)",
 }
 
 

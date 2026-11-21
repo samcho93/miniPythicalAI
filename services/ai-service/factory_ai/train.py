@@ -27,6 +27,7 @@ MIN_RUNNING = 0.5
 EXCLUDED_LABELS = ("recovery",)  # 고장 직후 잔류 구간: 학습·평가 제외
 # 이산적이거나 정상 분산이 거의 0 인 특징의 z-점수 분모 하한(단위는 특징 단위)
 STD_FLOOR = {"pick_fail_rate": 5.0, "pad_contamination": 1.5, "belt_offset_abs": 0.6,
+             "belt_wear": 1.5, "motor_hotspot": 1.5,
              "temp_mean": 1.0, "current_std": 0.02}
 
 

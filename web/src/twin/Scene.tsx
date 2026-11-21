@@ -2,19 +2,16 @@
 // 모델 클릭은 상세 패널을 여는 선택만 하며, 로봇을 움직이는 조작은 없습니다(불변 원칙 3).
 import { Html, Line, OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
+import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import URDFLoader, { type URDFRobot } from 'urdf-loader';
 import type { Tone } from '../lib/format';
 import { RENDER_DELAY_MS, sampleBuffer, type TimedSnapshot } from './interpolate';
+import { Block, Ctx, Dyn, OpenShell, useTwin, w2t } from './sceneKit';
 import { toSceneState, type SceneState } from './sceneState';
+import { Workbench } from './Workbench';
 import type { LineConfig, PdmLevel, Vec3 } from './types';
 
 export const MAX_PIECES = 64;
@@ -27,10 +24,16 @@ export interface ViewPreset {
 }
 
 export const VIEW_PRESETS: ViewPreset[] = [
-  { id: 'all', label: '전체', position: [1.0, -1.95, 1.35], target: [1.0, 0.2, 0.1] },
+  { id: 'all', label: '전체', position: [1.55, -2.55, 1.25], target: [0.95, 0.15, -0.2] },
   { id: 'delta', label: '델타 셀', position: [0.42, -0.8, 0.62], target: [0.75, 0.08, 0.2] },
   { id: 'ur', label: 'UR 셀', position: [1.95, -0.35, 0.75], target: [1.22, 0.38, 0.14] },
   { id: 'ship', label: '적재·출고', position: [2.3, 0.0, 0.7], target: [1.6, 0.5, 0.1] },
+  {
+    id: 'panel',
+    label: '제어반(PC·PLC)',
+    position: [1.2, -1.3, -0.28],
+    target: [1.2, 0.6, -0.42],
+  },
 ];
 
 export interface EquipmentLabel {
@@ -52,20 +55,6 @@ export interface TwinSceneProps {
   low: boolean;
   active: boolean; // 탭이 보일 때만 렌더
 }
-
-interface TwinCtx {
-  cfg: LineConfig;
-  sceneRef: RefObject<SceneState | null>;
-}
-const Ctx = createContext<TwinCtx | null>(null);
-const useTwin = (): TwinCtx => {
-  const v = useContext(Ctx);
-  if (!v) throw new Error('TwinScene 밖에서 사용할 수 없습니다.');
-  return v;
-};
-
-/** 월드(+Z 위) → three(+Y 위) */
-const w2t = (p: Vec3): THREE.Vector3 => new THREE.Vector3(p[0], p[2], -p[1]);
 
 const LEVEL_COLOR: Record<PdmLevel, string> = {
   NORMAL: '#2f9e5b',
@@ -107,6 +96,24 @@ function Driver({ bufferRef }: { bufferRef: RefObject<TimedSnapshot[]> }) {
   return null;
 }
 
+/** 실내 반사 환경(외부 HDR 파일 없이 RoomEnvironment 로 생성) — 알루미늄 · 유리 질감용 */
+function RoomEnv() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = env;
+    scene.environmentIntensity = 0.55;
+    return () => {
+      scene.environment = null;
+      env.dispose();
+      pmrem.dispose();
+    };
+  }, [gl, scene]);
+  return null;
+}
+
 /** 저품질 모드: 필요할 때만 그리되 초당 fps 회로 제한 */
 function Ticker({ fps }: { fps: number }) {
   const invalidate = useThree((s) => s.invalidate);
@@ -145,16 +152,6 @@ function CameraRig({ preset, token }: { preset: ViewPreset; token: number }) {
 }
 
 // ------------------------------------------------------------ 공용 부품
-function Dyn(props: { update: (g: THREE.Group, s: SceneState) => void; children?: ReactNode }) {
-  const ref = useRef<THREE.Group>(null);
-  const { sceneRef } = useTwin();
-  useFrame(() => {
-    const s = sceneRef.current;
-    if (ref.current && s) props.update(ref.current, s);
-  });
-  return <group ref={ref}>{props.children}</group>;
-}
-
 const UP = new THREE.Vector3(0, 1, 0);
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
@@ -198,71 +195,6 @@ function DynBall(props: { at: (s: SceneState) => Vec3; radius: number; color: st
         <meshStandardMaterial color={props.color} metalness={0.3} roughness={0.5} />
       </mesh>
     </Dyn>
-  );
-}
-
-function Block(props: {
-  size: Vec3;
-  position: Vec3;
-  color: string;
-  opacity?: number;
-  shadow?: boolean;
-  receive?: boolean;
-}) {
-  return (
-    <mesh position={props.position} castShadow={props.shadow} receiveShadow={props.receive}>
-      <boxGeometry args={props.size} />
-      <meshStandardMaterial
-        color={props.color}
-        roughness={0.8}
-        transparent={props.opacity !== undefined}
-        opacity={props.opacity ?? 1}
-      />
-    </mesh>
-  );
-}
-
-/** 윗면이 열린 상자(바닥 + 벽 4면). 원점은 상자 중심. */
-function OpenShell({
-  size,
-  wall,
-  color,
-  opacity,
-}: {
-  size: Vec3;
-  wall: number;
-  color: string;
-  opacity?: number;
-}) {
-  const [sx, sy, sz] = size;
-  return (
-    <group>
-      <Block size={[sx, sy, wall]} position={[0, 0, -sz / 2 + wall / 2]} color={color} shadow />
-      <Block
-        size={[sx, wall, sz]}
-        position={[0, sy / 2 - wall / 2, 0]}
-        color={color}
-        opacity={opacity}
-      />
-      <Block
-        size={[sx, wall, sz]}
-        position={[0, -sy / 2 + wall / 2, 0]}
-        color={color}
-        opacity={opacity}
-      />
-      <Block
-        size={[wall, sy, sz]}
-        position={[sx / 2 - wall / 2, 0, 0]}
-        color={color}
-        opacity={opacity}
-      />
-      <Block
-        size={[wall, sy, sz]}
-        position={[-sx / 2 + wall / 2, 0, 0]}
-        color={color}
-        opacity={opacity}
-      />
-    </group>
   );
 }
 
@@ -560,14 +492,142 @@ function BoxFlow() {
   );
 }
 
-// ------------------------------------------------------------ UR3
-const UR_RADII = [0.045, 0.04, 0.034, 0.03, 0.03, 0.028];
+// ------------------------------------------------------------ UR3 (URDF)
+const UR_JOINTS = [
+  'shoulder_pan_joint',
+  'shoulder_lift_joint',
+  'elbow_joint',
+  'wrist_1_joint',
+  'wrist_2_joint',
+  'wrist_3_joint',
+];
+
+/** public/ 기준 경로 → 페이지 기준 URL (하위 경로 · 상대 경로 빌드 모두) */
+export function assetUrl(path: string): string {
+  return `${import.meta.env.BASE_URL}${path.replace(/^\//, '')}`;
+}
+
+/** ROS 메시(Collada, Z-UP)를 URDF 링크 좌표 그대로 쓰고, 재질은 PBR 로 바꿉니다. */
+function loadRosDae(
+  path: string,
+  manager: THREE.LoadingManager,
+  _material: THREE.Material,
+  done: (mesh: THREE.Object3D, err?: Error) => void,
+): void {
+  new ColladaLoader(manager).load(
+    path,
+    (dae) => {
+      if (!dae) return done(new THREE.Object3D(), new Error(`메시를 읽지 못했습니다: ${path}`));
+      const scene = dae.scene;
+      scene.rotation.set(0, 0, 0); // ColladaLoader 의 Z-UP → Y-UP 회전을 되돌림(URDF 는 Z-UP)
+      scene.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const src = (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[];
+        const mats = src.map((m) => {
+          const color = (m as THREE.MeshPhongMaterial).color ?? new THREE.Color('#b3b3b3');
+          return new THREE.MeshStandardMaterial({ color, metalness: 0.2, roughness: 0.42 });
+        });
+        o.material = Array.isArray(o.material) ? mats : mats[0]!;
+        o.castShadow = true;
+        o.receiveShadow = true;
+      });
+      done(scene);
+    },
+    undefined,
+    (err) => done(new THREE.Object3D(), err instanceof Error ? err : new Error(String(err))),
+  );
+}
+
+/** URDF(관절 6개)를 불러와 RTDE 관절값으로 구동. 불러오기 전 · 실패 시에는 프리미티브 모델. */
+function UrUrdfRobot({ url, safety }: { url: string; safety: string }) {
+  const { cfg, sceneRef } = useTwin();
+  const [robot, setRobot] = useState<URDFRobot | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let model: URDFRobot | null = null;
+    const manager = new THREE.LoadingManager();
+    manager.onLoad = () => {
+      if (alive && model) setRobot(model);
+    };
+    manager.onError = () => {
+      if (alive) setFailed(true);
+    };
+    const loader = new URDFLoader(manager);
+    loader.loadMeshCb = loadRosDae;
+    loader.load(
+      url,
+      (r) => {
+        model = r;
+      },
+      undefined,
+      () => alive && setFailed(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [url]);
+  useEffect(() => {
+    if (!robot) return;
+    const alarm = safety !== 'NORMAL' && safety !== 'UNKNOWN';
+    robot.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[]) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.emissive.set(alarm ? '#ff2a1a' : '#000000');
+          m.emissiveIntensity = alarm ? 0.35 : 0;
+        }
+      }
+    });
+  }, [robot, safety]);
+  useFrame(() => {
+    const s = sceneRef.current;
+    if (!robot || !s) return;
+    UR_JOINTS.forEach((name, i) => robot.setJointValue(name, s.ur.joints[i] ?? 0));
+  });
+  if (!robot || failed) return <UrPrimitive safety={safety} />;
+  const yaw = (cfg.ur.base_yaw_deg * Math.PI) / 180;
+  return (
+    <group>
+      <group position={cfg.ur.base} rotation={[0, 0, yaw]}>
+        <primitive object={robot} />
+      </group>
+      <UrHeldBox />
+    </group>
+  );
+}
+
+function UrHeldBox() {
+  const { cfg } = useTwin();
+  return (
+    <Dyn
+      update={(g, s) => {
+        g.visible = !!s.ur.heldBox;
+        if (s.ur.heldBox) g.position.set(...s.ur.heldBox);
+      }}
+    >
+      <PackBox filled={cfg.box.slots.length} />
+    </Dyn>
+  );
+}
 
 function UrRobot({ safety }: { safety: string }) {
   const { cfg } = useTwin();
+  const url = cfg.models.ur3;
+  return url ? (
+    <UrUrdfRobot url={assetUrl(url)} safety={safety} />
+  ) : (
+    <UrPrimitive safety={safety} />
+  );
+}
+
+// 프리미티브 UR3 (URDF 가 없거나 불러오는 중)
+const UR_RADII = [0.045, 0.04, 0.034, 0.03, 0.03, 0.028];
+
+function UrPrimitive({ safety }: { safety: string }) {
+  const { cfg } = useTwin();
   const color = safety === 'NORMAL' ? '#9db2c8' : safety === 'UNKNOWN' ? '#8a8f96' : '#e5484d';
   const joint = safety === 'NORMAL' ? '#3d7fc4' : '#a3231c';
-  const slots = cfg.box.slots.length;
   return (
     <group>
       <mesh
@@ -591,15 +651,7 @@ function UrRobot({ safety }: { safety: string }) {
       {/* 흡착 그리퍼 */}
       <DynLink ends={(s) => [s.ur.points[6]!, s.ur.tcp]} radius={0.012} color="#2a3038" />
       <DynBall at={(s) => s.ur.tcp} radius={0.016} color="#1b1f24" />
-      {/* 들고 있는 박스 */}
-      <Dyn
-        update={(g, s) => {
-          g.visible = !!s.ur.heldBox;
-          if (s.ur.heldBox) g.position.set(...s.ur.heldBox);
-        }}
-      >
-        <PackBox filled={slots} />
-      </Dyn>
+      <UrHeldBox />
     </group>
   );
 }
@@ -881,25 +933,30 @@ export function TwinScene(props: TwinSceneProps) {
         <OrbitControls
           makeDefault
           enableDamping={!low}
-          maxPolarAngle={Math.PI / 2 - 0.03}
+          maxPolarAngle={Math.PI / 2 + 0.05}
           minDistance={0.3}
-          maxDistance={6}
+          maxDistance={7}
           target={w2t(first.target)}
         />
-        <hemisphereLight args={['#ffffff', '#8792a0', 0.9]} />
+        {!low && <RoomEnv />}
+        <color attach="background" args={['#eef1f4']} />
+        <hemisphereLight args={['#ffffff', '#8792a0', low ? 1.1 : 0.6]} />
         <directionalLight
-          position={[1.5, 3.2, 1.8]}
-          intensity={1.6}
+          position={[2.4, 3.4, 1.6]}
+          intensity={1.5}
           castShadow={!low}
-          shadow-mapSize={[1024, 1024]}
-          shadow-camera-left={-1.6}
-          shadow-camera-right={1.6}
-          shadow-camera-top={1.6}
-          shadow-camera-bottom={-1.6}
+          shadow-mapSize={[2048, 2048]}
+          shadow-bias={-0.0004}
+          shadow-camera-left={-2.2}
+          shadow-camera-right={2.2}
+          shadow-camera-top={2.2}
+          shadow-camera-bottom={-2.2}
+          shadow-camera-near={0.5}
+          shadow-camera-far={8}
         />
         {/* 월드 좌표계(+Z 위)를 three(+Y 위)로 돌려 놓습니다. 이 그룹 안은 line.yaml 좌표 그대로. */}
         <group rotation={[-Math.PI / 2, 0, 0]}>
-          <Block size={[3.0, 1.9, 0.02]} position={[1.05, 0.2, -0.011]} color="#aeb7c2" receive />
+          <Workbench />
           <Conveyor />
           <Pieces />
           <TargetRing />

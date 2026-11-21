@@ -75,6 +75,8 @@ const LABELS: Record<string, string> = {
   current: '전류',
   temp: '온도',
   belt_offset: '벨트 사행',
+  belt_wear: '벨트 마모',
+  motor_hotspot: '모터 핫스팟',
   vacuum: '진공압',
   pick_fail_rate: '픽 실패율',
   pad_contamination: '패드 오염',

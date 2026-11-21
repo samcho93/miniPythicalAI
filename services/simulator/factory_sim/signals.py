@@ -42,6 +42,8 @@ class SensorModel:
         self.vib_rms = 0.02
         self.belt_offset_mm = 0.0
         self.pad_contamination = 1.0
+        self.belt_wear_pct = 3.0
+        self.motor_hotspot_c = AMBIENT_C + 8
         self.picks: deque[bool] = deque(maxlen=20)
         self._phase = 0.0
 
@@ -73,6 +75,9 @@ class SensorModel:
         self.air_pressure = (0.60 if self.air_ok else 0.30) - 0.03 * leak + noise(0, 0.003)
         self.belt_offset_mm = 0.4 * math.sin(2 * math.pi * t / 37.0) * load + 6.0 * belt
         self.pad_contamination = 1.0 + 30.0 * pad
+        self.belt_wear_pct = 3.0 + 22.0 * belt
+        # 베어링 결함 · 불균형은 모터 축 쪽 국부 발열(열화상 핫스팟)로 먼저 나타남
+        self.motor_hotspot_c = self.conv_temp + 2.0 + (18.0 * bearing + 6.0 * imbalance) * load
 
     def pick_fail_probability(self, sev: dict[str, float]) -> float:
         return min(0.9, 0.005 + 0.45 * sev["vacuum_leak"] + 0.25 * sev["pad_contamination"])

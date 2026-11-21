@@ -238,3 +238,48 @@ describe('박스 교체', () => {
     expect(c.defect).toBeLessThanOrEqual(c.infeed * 0.05);
   });
 });
+
+describe('UR3 URDF', () => {
+  it('URDF 관절 체인이 DH 순기구학(urFk)과 같은 툴 끝 위치를 준다', async () => {
+    const THREE = await import('three');
+    const text = readFileSync(
+      new URL('../../public/models/ur3/ur3.urdf', import.meta.url),
+      'utf-8',
+    );
+    const joints = [...text.matchAll(/<joint name="(\w+)" type="(\w+)">([\s\S]*?)<\/joint>/g)].map(
+      (m) => {
+        const body = m[3]!;
+        const o = /<origin xyz="([^"]+)" rpy="([^"]+)"/.exec(body)!;
+        const nums = (s: string) => s.trim().split(/\s+/).map(Number) as [number, number, number];
+        return { name: m[1]!, type: m[2]!, xyz: nums(o[1]!), rpy: nums(o[2]!) };
+      },
+    );
+    expect(joints.map((j) => j.name)).toEqual([
+      'shoulder_pan_joint',
+      'shoulder_lift_joint',
+      'elbow_joint',
+      'wrist_1_joint',
+      'wrist_2_joint',
+      'wrist_3_joint',
+      'tool_joint',
+    ]);
+    const urCfg = { ...cfg.ur, base_yaw_deg: 0, base: [0, 0, 0] as Vec3 };
+    for (const q of [
+      [0, 0, 0, 0, 0, 0],
+      [0.3, -1.2, 1.1, -1.4, -1.57, 0.4],
+      [-2.1, -0.6, -1.9, 0.7, 1.2, -2.5],
+    ]) {
+      const m = new THREE.Matrix4();
+      joints.forEach((j, i) => {
+        const t = new THREE.Matrix4()
+          .makeRotationFromEuler(new THREE.Euler(j.rpy[0], j.rpy[1], j.rpy[2], 'ZYX'))
+          .setPosition(j.xyz[0], j.xyz[1], j.xyz[2]);
+        m.multiply(t);
+        if (j.type === 'revolute') m.multiply(new THREE.Matrix4().makeRotationZ(q[i]!));
+      });
+      const tip = new THREE.Vector3().setFromMatrixPosition(m);
+      const ref = urFk(q, urCfg).tcp;
+      expect(dist([tip.x, tip.y, tip.z], ref)).toBeLessThan(1e-6);
+    }
+  });
+});

@@ -106,3 +106,47 @@ def test_pad_contamination_measurement(pct: float) -> None:
     measured = pad_contamination_pct(img)
     # 합성 영상의 얼룩 겹침 보정이 근사라 ±4%p(또는 ±35%) 허용
     assert measured is not None and abs(measured - pct) < max(4.0, 0.35 * pct)
+
+
+@pytest.mark.parametrize("pct", [3.0, 10.0, 25.0])
+def test_belt_wear_measurement(pct: float) -> None:
+    from factory_sim.camera import render_belt_wear
+    from factory_vision.pdm_vision import belt_wear_pct
+
+    measured = belt_wear_pct(render_belt_wear((320, 240), pct, np.random.default_rng(8)))
+    assert measured is not None and abs(measured - pct) < max(3.0, 0.3 * pct)
+
+
+@pytest.mark.parametrize("hot", [35.0, 60.0, 90.0])
+def test_motor_thermal_hotspot(hot: float) -> None:
+    from factory_sim.camera import render_motor_thermal
+    from factory_vision.pdm_vision import motor_hotspot_c
+
+    measured = motor_hotspot_c(render_motor_thermal((320, 240), 33.0, hot, np.random.default_rng(9)))
+    assert measured is not None and abs(measured - hot) < 3.0
+
+
+def test_pdm_purposes_are_configurable() -> None:
+    """설정한 용도만 촬영 · 측정해 센서 값으로 보인다."""
+    from factory_common.bus import InProcessBus
+    from factory_common.lineconfig import load_line_config, load_plc_map
+    from factory_common.settings import Settings
+    from factory_edge.factory import build_gateway
+
+    cfg = load_line_config()
+    cfg["camera_b"]["purposes"] = ["belt_wear", "motor_thermal", "unknown"]
+    bus = InProcessBus()
+    got: list[str] = []
+    bus.subscribe("factory/line1/vision/pdm/+", lambda t, p: got.append(p["target"]))
+    gw, cleanup = build_gateway(cfg, load_plc_map(), bus, Settings())
+    try:
+        for _ in range(int(11 / 0.05)):
+            gw.tick(0.05)
+        assert set(got) == {"belt_wear", "motor_thermal"}
+        metrics = {(v.equipment_code, v.metric) for v in gw.snapshot().sensors}
+        assert {("CONV-01", "belt_wear"), ("CONV-01", "motor_hotspot")} <= metrics
+        assert ("CONV-01", "belt_offset") not in metrics
+        assert "b" in gw.camera_jpeg
+    finally:
+        for c in cleanup:
+            c.close() if hasattr(c, "close") else c.stop()

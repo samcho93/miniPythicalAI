@@ -5,7 +5,13 @@ from numpy.typing import NDArray
 
 from factory_common.lineconfig import PlcMap
 from factory_edge.adapters.base import DeltaStatus, Frame, Image, SensorSample, UrStatus
-from factory_sim.camera import render_belt, render_camera_a, render_pad
+from factory_sim.camera import (
+    render_belt,
+    render_belt_wear,
+    render_camera_a,
+    render_motor_thermal,
+    render_pad,
+)
 from factory_sim.plc import SimPlc
 from factory_sim.world import FactorySim
 
@@ -128,7 +134,8 @@ class SimCameraA:
         sim = self.sim
         pieces = [(p.x, p.y, p.theta) for p in sim.pieces]
         image = render_camera_a(
-            sim.cfg["camera_a"], sim.cfg["workpiece"], pieces, sim.plc.on("CAM_LIGHT"), sim.rng
+            sim.cfg["camera_a"], sim.cfg["workpiece"], pieces, sim.plc.on("CAM_LIGHT"), sim.rng,
+            belt_travel_m=sim.belt_travel,
         )
         return Frame(image=image, encoder=sim.encoder)
 
@@ -139,8 +146,14 @@ class SimCameraB:
         w, h = sim.cfg["camera_b"]["image_size"]
         self.size = (int(w), int(h))
 
-    def grab_belt(self) -> Image:
-        return render_belt(self.size, self.sim.sensors.belt_offset_mm, self.sim.rng)
-
-    def grab_pad(self) -> Image:
-        return render_pad(self.size, self.sim.sensors.pad_contamination, self.sim.rng)
+    def grab(self, purpose: str) -> Image | None:
+        s, rng = self.sim.sensors, self.sim.rng
+        if purpose == "belt_tracking":
+            return render_belt(self.size, s.belt_offset_mm, rng)
+        if purpose == "pad_inspection":
+            return render_pad(self.size, s.pad_contamination, rng)
+        if purpose == "belt_wear":
+            return render_belt_wear(self.size, s.belt_wear_pct, rng)
+        if purpose == "motor_thermal":
+            return render_motor_thermal(self.size, s.conv_temp, s.motor_hotspot_c, rng)
+        return None

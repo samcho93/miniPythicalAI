@@ -46,7 +46,7 @@ from factory_edge.adapters.base import (
     UrAdapter,
 )
 from factory_vision.calibration import load_calibration
-from factory_vision.pdm_vision import belt_offset_mm, pad_contamination_pct
+from factory_vision.pdm_vision import PURPOSES, analyze, thermal_to_color
 from factory_vision.pick_detector import PickDetector, annotate
 from factory_vision.tracker import ConveyorTracker
 
@@ -346,14 +346,12 @@ class Gateway:
                 "ts": ts, "equipment_code": sv.equipment_code, "metric": sv.metric,
                 "value": sv.value, "unit": sv.unit, "cond": cond,
             })
-        if "belt_offset" in self.vision_metrics:
-            values.append(SensorValue(equipment_code="CONV-01", metric="belt_offset",
-                                      value=round(self.vision_metrics["belt_offset"], 2),
-                                      unit="mm"))
-        if "pad_contamination" in self.vision_metrics:
-            values.append(SensorValue(equipment_code="DELTA-01", metric="pad_contamination",
-                                      value=round(self.vision_metrics["pad_contamination"], 1),
-                                      unit="%"))
+        for key in self.pdm_purposes():
+            pp = PURPOSES[key]
+            if pp.metric in self.vision_metrics:
+                values.append(SensorValue(equipment_code=pp.equipment_code, metric=pp.metric,
+                                          value=round(self.vision_metrics[pp.metric], 2),
+                                          unit=pp.unit))
         self.sensor_values = values
         d = self.hw.delta.get_state()
         state = LINE_STATE_CODES.get(self.tags["LINE_STATE"], "IDLE")
@@ -379,32 +377,39 @@ class Gateway:
         })
 
     def _camera_b(self) -> None:
-        belt, pad = self.hw.camera_b.grab_belt(), self.hw.camera_b.grab_pad()
+        """예지보전 카메라: 설정한 용도(camera_b.purposes)마다 촬영 → 측정 → 발행 → 합성 영상."""
         ts = self.now().isoformat()
-        tiles = []
-        for img, target, eq in ((belt, "belt", "CONV-01"), (pad, "pad", "DELTA-01")):
+        tiles: list[np.ndarray] = []
+        for key in self.pdm_purposes():
+            purpose = PURPOSES[key]
+            img = self.hw.camera_b.grab(key)
             if img is None:
                 continue
-            if target == "belt":
-                value = belt_offset_mm(img, self._bpx)
-                metrics = {"belt_offset_mm": value}
-                if value is not None:
-                    self.vision_metrics["belt_offset"] = value
-            else:
-                value = pad_contamination_pct(img)
-                metrics = {"pad_contamination_pct": value}
-                if value is not None:
-                    self.vision_metrics["pad_contamination"] = value
-            ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            self.bus.publish(topic(self.line_id, "vision", "pdm", target), {
-                "ts": ts, "equipment_code": eq, "target": target, "metrics": metrics,
+            value = analyze(key, img, self._bpx)
+            if value is not None:
+                self.vision_metrics[purpose.metric] = value
+            shown = thermal_to_color(img) if purpose.thermal else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+            ok, jpg = cv2.imencode(".jpg", shown, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            self.bus.publish(topic(self.line_id, "vision", "pdm", key), {
+                "ts": ts, "equipment_code": purpose.equipment_code, "target": key,
+                "metrics": {purpose.metric_key: value},
                 "jpeg_b64": base64.b64encode(jpg.tobytes()).decode() if ok else None,
             })
-            tiles.append(img)
+            cv2.rectangle(shown, (0, 0), (shown.shape[1], 18), (0, 0, 0), -1)
+            cv2.putText(shown, _ascii(key) + (f" {value:.1f}" if value is not None else ""),
+                        (4, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+            tiles.append(shown)
         if tiles:
+            h = min(t.shape[0] for t in tiles)
+            tiles = [t[:h] for t in tiles]
             ok, jpg = cv2.imencode(".jpg", np.hstack(tiles), [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ok:
                 self.camera_jpeg["b"] = jpg.tobytes()
+
+    def pdm_purposes(self) -> list[str]:
+        """설정된 예지보전 카메라 용도(알 수 없는 키는 무시)."""
+        keys = self.cfg["camera_b"].get("purposes") or ["belt_tracking", "pad_inspection"]
+        return [k for k in keys if k in PURPOSES]
 
     # --- 스냅샷 ------------------------------------------------------------------
     def snapshot(self) -> LineSnapshot:
@@ -511,6 +516,10 @@ def load_calibration_b() -> dict[str, Any]:
     with (config_dir() / "calibration" / "camera_b.yaml").open(encoding="utf-8") as f:
         data: dict[str, Any] = yaml.safe_load(f)
     return data
+
+
+def _ascii(text: str) -> str:
+    return text.encode("ascii", "replace").decode()
 
 
 def _s16(v: int) -> int:

@@ -1,0 +1,527 @@
+// MPS 실습 작업대: 알루미늄 프로파일 프레임 + 슬롯 상판 + 아래 유리 캐비닛(PC · PLC 제어반),
+// 상판 위 조작반 · 경광등 · HMI 모니터. 월드 좌표(+Z 위, 상판 윗면 = z 0) 기준.
+// 표시등(경광등 · 버튼 램프 · PLC LED · HMI 화면)은 라인 상태를 그대로 보여 주는 읽기 전용입니다.
+import { Html } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
+import { useEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { Block, useTwin } from './sceneKit';
+import type { SceneState } from './sceneState';
+import type { Vec3 } from './types';
+
+const ALU = { color: '#c3c9cf', metalness: 0.65, roughness: 0.32 };
+const PROFILE = 0.045;
+const TOP_T = 0.03;
+
+function Alu(props: { size: Vec3; position: Vec3 }) {
+  return (
+    <mesh position={props.position} castShadow receiveShadow>
+      <boxGeometry args={props.size} />
+      <meshStandardMaterial {...ALU} />
+    </mesh>
+  );
+}
+
+/** 슬롯 상판 텍스처(홈 간격 40 mm, 길이 방향 = X) */
+function useSlotTexture(lenX: number, lenY: number): THREE.CanvasTexture {
+  return useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 256;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#d3d8dd');
+    grad.addColorStop(1, '#c4cad0');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 256);
+    for (let i = 0; i < 8; i++) {
+      const y = i * 32;
+      g.fillStyle = '#6e767e';
+      g.fillRect(0, y + 13, 64, 6);
+      g.fillStyle = '#9aa2aa';
+      g.fillRect(0, y + 12, 64, 1);
+      g.fillStyle = '#eef1f3';
+      g.fillRect(0, y + 19, 64, 1);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(lenX / 0.2, lenY / 0.32);
+    tex.anisotropy = 8;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }, [lenX, lenY]);
+}
+
+/** 상태에 따라 켜지는 표시등(색 + 밝기). 꺼지면 어두운 같은 색. */
+function Lamp(props: {
+  on: (s: SceneState) => boolean;
+  color: string;
+  position: Vec3;
+  radius?: number;
+  height?: number;
+  box?: Vec3;
+  blink?: boolean;
+}) {
+  const { sceneRef } = useTwin();
+  const mat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color(props.color).multiplyScalar(0.25),
+        emissive: new THREE.Color(props.color),
+        emissiveIntensity: 0,
+        roughness: 0.3,
+      }),
+    [props.color],
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
+  useFrame(({ clock }) => {
+    const s = sceneRef.current;
+    let on = !!s && props.on(s);
+    if (on && props.blink) on = Math.floor(clock.elapsedTime * 2) % 2 === 0;
+    mat.emissiveIntensity = on ? 2.2 : 0.04;
+  });
+  return (
+    <mesh
+      position={props.position}
+      material={mat}
+      rotation={props.box ? undefined : [Math.PI / 2, 0, 0]}
+    >
+      {props.box ? (
+        <boxGeometry args={props.box} />
+      ) : (
+        <cylinderGeometry
+          args={[props.radius ?? 0.004, props.radius ?? 0.004, props.height ?? 0.004, 18]}
+        />
+      )}
+    </mesh>
+  );
+}
+
+// ------------------------------------------------------------ 프레임 · 상판 · 캐비닛
+function Frame() {
+  const { cfg } = useTwin();
+  const [x0, x1] = cfg.workbench.x_range;
+  const [y0, y1] = cfg.workbench.y_range;
+  const h = cfg.workbench.height;
+  const lx = x1 - x0;
+  const ly = y1 - y0;
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  const p = PROFILE;
+  const zTop = -TOP_T;
+  const zBot = -h + 0.07;
+  const postH = zTop - zBot;
+  const tex = useSlotTexture(lx, ly);
+  useEffect(() => () => tex.dispose(), [tex]);
+  const posts: [number, number][] = [
+    [x0 + p / 2, y0 + p / 2],
+    [x1 - p / 2, y0 + p / 2],
+    [x0 + p / 2, y1 - p / 2],
+    [x1 - p / 2, y1 - p / 2],
+    [cx, y0 + p / 2], // 앞 문 가운데 기둥
+    [cx, y1 - p / 2],
+  ];
+  const glass = { color: '#bcd7ee', transparent: true, opacity: 0.16, roughness: 0.05 };
+  const gh = postH - 2 * p;
+  const gz = zBot + p + gh / 2;
+  return (
+    <group>
+      {/* 슬롯 상판 + 테두리 */}
+      <mesh position={[cx, cy, -TOP_T / 2]} receiveShadow castShadow>
+        <boxGeometry args={[lx, ly, TOP_T]} />
+        <meshStandardMaterial attach="material-0" {...ALU} />
+        <meshStandardMaterial attach="material-1" {...ALU} />
+        <meshStandardMaterial attach="material-2" color="#1d2125" roughness={0.6} />
+        <meshStandardMaterial attach="material-3" color="#1d2125" roughness={0.6} />
+        <meshStandardMaterial attach="material-4" map={tex} metalness={0.55} roughness={0.38} />
+        <meshStandardMaterial attach="material-5" {...ALU} />
+      </mesh>
+      {/* 기둥 · 가로대(위 · 아래) */}
+      {posts.map(([x, y], i) => (
+        <Alu key={i} size={[p, p, postH]} position={[x, y, zBot + postH / 2]} />
+      ))}
+      {[zTop - p / 2, zBot + p / 2].map((z) => (
+        <group key={z}>
+          <Alu size={[lx, p, p]} position={[cx, y0 + p / 2, z]} />
+          <Alu size={[lx, p, p]} position={[cx, y1 - p / 2, z]} />
+          <Alu size={[p, ly, p]} position={[x0 + p / 2, cy, z]} />
+          <Alu size={[p, ly, p]} position={[x1 - p / 2, cy, z]} />
+        </group>
+      ))}
+      {/* 바닥판 */}
+      <mesh position={[cx, cy, zBot + 0.006]} receiveShadow>
+        <boxGeometry args={[lx - 2 * p, ly - 2 * p, 0.012]} />
+        <meshStandardMaterial color="#8d959d" metalness={0.3} roughness={0.6} />
+      </mesh>
+      {/* 유리 패널: 앞(문 2짝) · 옆 · 뒤 */}
+      {[x0 + p + (cx - x0 - 1.5 * p) / 2, cx + p / 2 + (x1 - cx - 1.5 * p) / 2].map((x) => (
+        <mesh key={x} position={[x, y0 + p / 2, gz]}>
+          <boxGeometry args={[(lx - 3 * p) / 2, 0.006, gh]} />
+          <meshStandardMaterial {...glass} />
+        </mesh>
+      ))}
+      {[x0 + p / 2, x1 - p / 2].map((x) => (
+        <mesh key={x} position={[x, cy, gz]}>
+          <boxGeometry args={[0.006, ly - 2 * p, gh]} />
+          <meshStandardMaterial {...glass} />
+        </mesh>
+      ))}
+      {/* 문 손잡이 */}
+      {[cx - 0.06, cx + 0.06].map((x) => (
+        <mesh key={x} position={[x, y0 - 0.02, gz + 0.05]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.007, 0.007, 0.24, 12]} />
+          <meshStandardMaterial color="#e4e7ea" metalness={0.9} roughness={0.2} />
+        </mesh>
+      ))}
+      {/* 바퀴 */}
+      {posts.slice(0, 4).map(([x, y], i) => (
+        <group key={i} position={[x, y, zBot - 0.04]}>
+          <Block size={[0.05, 0.05, 0.01]} position={[0, 0, 0.035]} color="#2b2f33" />
+          <mesh rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.032, 0.032, 0.025, 18]} />
+            <meshStandardMaterial color="#1c1f22" roughness={0.8} />
+          </mesh>
+        </group>
+      ))}
+      {/* 바닥 */}
+      <mesh position={[cx, cy, -h - 0.002]} receiveShadow>
+        <boxGeometry args={[7, 5, 0.004]} />
+        <meshStandardMaterial color="#e4e7ea" roughness={0.95} />
+      </mesh>
+      <gridHelper
+        args={[7, 35, '#c9cfd5', '#d5dade']}
+        position={[cx, cy, -h + 0.001]}
+        rotation={[Math.PI / 2, 0, 0]}
+      />
+    </group>
+  );
+}
+
+// ------------------------------------------------------------ 캐비닛 안: PC · PLC
+function MiniPC({ position }: { position: Vec3 }) {
+  return (
+    <group position={position}>
+      <Block size={[0.2, 0.42, 0.42]} position={[0, 0, 0.21]} color="#2c333b" shadow />
+      <Block size={[0.004, 0.36, 0.1]} position={[-0.101, 0, 0.32]} color="#3c444d" />
+      {[0.25, 0.2, 0.15, 0.1].map((z) => (
+        <Block key={z} size={[0.004, 0.3, 0.004]} position={[-0.102, 0, z]} color="#1a1f24" />
+      ))}
+      <Lamp
+        on={() => true}
+        color="#4aa8ff"
+        position={[-0.103, -0.14, 0.38]}
+        box={[0.002, 0.01, 0.01]}
+      />
+      <Html position={[0, 0, 0.5]} center zIndexRange={[3, 0]}>
+        <div className="label3d">PC (엣지 게이트웨이 · 웹 서버)</div>
+      </Html>
+    </group>
+  );
+}
+
+/** PLC 제어반: 뒤판에 DIN 레일 · 배선 덕트 · 차단기 · 단자대 · PLC 베이스(전원 · CPU · I/O · 이더넷) */
+function PlcPanel({ position }: { position: Vec3 }) {
+  const mods: { w: number; color: string; kind: 'psu' | 'cpu' | 'in' | 'out' | 'eth' }[] = [
+    { w: 0.055, color: '#c9ced3', kind: 'psu' },
+    { w: 0.028, color: '#30363d', kind: 'cpu' },
+    { w: 0.028, color: '#30363d', kind: 'in' },
+    { w: 0.028, color: '#30363d', kind: 'in' },
+    { w: 0.028, color: '#30363d', kind: 'out' },
+    { w: 0.028, color: '#30363d', kind: 'out' },
+    { w: 0.028, color: '#30363d', kind: 'eth' },
+  ];
+  const total = mods.reduce((a, m) => a + m.w + 0.002, 0);
+  let x = -total / 2;
+  const running = (s: SceneState) => s.line.state === 'RUNNING';
+  return (
+    // 뒤판(XZ 평면)에 붙어 −Y(앞)을 바라봄
+    <group position={position} scale={1.35}>
+      <Block size={[0.62, 0.006, 0.5]} position={[0, 0.003, 0]} color="#aab2ba" />
+      {/* 배선 덕트(위 · 아래) */}
+      {[0.2, -0.2].map((z) => (
+        <Block key={z} size={[0.58, 0.04, 0.04]} position={[0, -0.02, z]} color="#8f979f" />
+      ))}
+      {/* DIN 레일 + PLC 베이스 */}
+      <Block size={[0.5, 0.008, 0.035]} position={[0, -0.004, 0.04]} color="#b5bcc3" />
+      {mods.map((m, i) => {
+        const cx = x + m.w / 2;
+        x += m.w + 0.002;
+        const front = -0.06;
+        return (
+          <group key={i} position={[cx, 0, 0.04]}>
+            <Block size={[m.w, 0.11, 0.1]} position={[0, -0.055, 0]} color={m.color} shadow />
+            <Block
+              size={[m.w * 0.85, 0.002, 0.022]}
+              position={[0, front - 0.051, 0.03]}
+              color="#20262c"
+            />
+            {m.kind === 'psu' && (
+              <Lamp
+                on={() => true}
+                color="#35e06f"
+                position={[0, front - 0.053, 0.03]}
+                box={[0.006, 0.002, 0.004]}
+              />
+            )}
+            {m.kind === 'cpu' && (
+              <>
+                <Lamp
+                  on={running}
+                  color="#35e06f"
+                  position={[-0.006, front - 0.053, 0.036]}
+                  box={[0.005, 0.002, 0.004]}
+                />
+                <Lamp
+                  on={(s) => s.line.state === 'ERROR'}
+                  blink
+                  color="#ff3b30"
+                  position={[0.006, front - 0.053, 0.036]}
+                  box={[0.005, 0.002, 0.004]}
+                />
+                <Lamp
+                  on={() => true}
+                  color="#35e06f"
+                  position={[-0.006, front - 0.053, 0.026]}
+                  box={[0.005, 0.002, 0.004]}
+                />
+              </>
+            )}
+            {(m.kind === 'in' || m.kind === 'out') &&
+              Array.from({ length: 8 }, (_, k) => (
+                <Lamp
+                  key={k}
+                  on={(s) => {
+                    const c = s.line.counters;
+                    const v =
+                      m.kind === 'in'
+                        ? [
+                            s.line.interlocks.estop_ok,
+                            s.line.interlocks.door_ok,
+                            s.line.interlocks.air_ok,
+                            s.line.auto_mode,
+                            (c.infeed & 1) === 1,
+                            c.box_count > 0,
+                            c.crate_count > 0,
+                            (c.good & 2) === 2,
+                          ]
+                        : [
+                            running(s),
+                            running(s),
+                            s.line.lamps.green,
+                            s.line.lamps.yellow,
+                            s.line.lamps.red,
+                            s.line.lamps.buzzer,
+                            c.crate_count >= c.crate_target,
+                            false,
+                          ];
+                    return !!v[k];
+                  }}
+                  color={m.kind === 'in' ? '#35e06f' : '#ffb020'}
+                  position={[
+                    ((k % 2) - 0.5) * 0.008,
+                    front - 0.053,
+                    0.038 - Math.floor(k / 2) * 0.005,
+                  ]}
+                  box={[0.004, 0.002, 0.003]}
+                />
+              ))}
+            {m.kind === 'eth' && (
+              <Block
+                size={[0.014, 0.004, 0.012]}
+                position={[0, front - 0.052, -0.01]}
+                color="#3a3f45"
+              />
+            )}
+          </group>
+        );
+      })}
+      {/* 차단기 · 단자대 */}
+      {[-0.24, -0.21, -0.18].map((bx) => (
+        <Block key={bx} size={[0.026, 0.07, 0.08]} position={[bx, -0.035, -0.1]} color="#f2f3f4" />
+      ))}
+      {Array.from({ length: 16 }, (_, k) => (
+        <Block
+          key={k}
+          size={[0.01, 0.04, 0.05]}
+          position={[-0.1 + k * 0.011, -0.02, -0.1]}
+          color={k % 4 === 3 ? '#e1b12c' : '#b9bfc5'}
+        />
+      ))}
+      <Html position={[0, -0.08, 0.27]} center zIndexRange={[3, 0]}>
+        <div className="label3d">PLC 제어반 (MELSEC · 기종 미정)</div>
+      </Html>
+    </group>
+  );
+}
+
+// ------------------------------------------------------------ 상판 위: 조작반 · 경광등 · HMI
+function OperationPanel({ position }: { position: Vec3 }) {
+  return (
+    <group position={position}>
+      <Block size={[0.24, 0.12, 0.06]} position={[0, 0, 0.03]} color="#eceef0" shadow />
+      <mesh position={[0, -0.01, 0.07]} rotation={[0.35, 0, 0]} castShadow>
+        <boxGeometry args={[0.24, 0.11, 0.03]} />
+        <meshStandardMaterial color="#e2e5e8" roughness={0.5} />
+      </mesh>
+      <Block size={[0.24, 0.02, 0.006]} position={[0, -0.04, 0.094]} color="#2f6fb5" />
+      {/* 버튼: 기동(녹, 운전 중 점등) · 정지(적) · 리셋(황, 이상 시 점멸) */}
+      <Lamp
+        on={(s) => s.line.state === 'RUNNING'}
+        color="#2fd15b"
+        position={[-0.08, -0.005, 0.094]}
+        radius={0.012}
+      />
+      <Lamp
+        on={(s) => s.line.state === 'READY' || s.line.state === 'PAUSED'}
+        color="#ff4d4d"
+        position={[-0.04, -0.005, 0.094]}
+        radius={0.012}
+      />
+      <Lamp
+        on={(s) => s.line.state === 'ERROR'}
+        blink
+        color="#ffc21a"
+        position={[0.0, -0.005, 0.094]}
+        radius={0.012}
+      />
+      {/* 비상정지 */}
+      <mesh position={[0.07, -0.005, 0.098]} rotation={[Math.PI / 2 + 0.35, 0, 0]}>
+        <cylinderGeometry args={[0.022, 0.018, 0.02, 24]} />
+        <meshStandardMaterial color="#d61f1f" roughness={0.35} />
+      </mesh>
+      <mesh position={[0.07, -0.003, 0.088]} rotation={[Math.PI / 2 + 0.35, 0, 0]}>
+        <cylinderGeometry args={[0.03, 0.03, 0.004, 24]} />
+        <meshStandardMaterial color="#f2c21b" roughness={0.5} />
+      </mesh>
+    </group>
+  );
+}
+
+function StackLight({ position }: { position: Vec3 }) {
+  const L = (s: SceneState) => s.line.lamps;
+  return (
+    <group position={position}>
+      <Block size={[0.06, 0.06, 0.01]} position={[0, 0, 0.005]} color="#30363d" />
+      <mesh position={[0, 0, 0.2]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.009, 0.009, 0.38, 12]} />
+        <meshStandardMaterial {...ALU} />
+      </mesh>
+      {(
+        [
+          ['#2fd15b', (s: SceneState) => L(s).green, false],
+          ['#ffc21a', (s: SceneState) => L(s).yellow, false],
+          ['#ff3b30', (s: SceneState) => L(s).red, true],
+        ] as const
+      ).map(([color, on, blink], i) => (
+        <group key={color} position={[0, 0, 0.41 + i * 0.045]}>
+          <Lamp
+            on={on}
+            blink={blink}
+            color={color}
+            position={[0, 0, 0]}
+            radius={0.016}
+            height={0.036}
+          />
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.025, 0.025, 0.042, 20]} />
+            <meshStandardMaterial
+              color={color}
+              transparent
+              opacity={0.35}
+              roughness={0.2}
+              depthWrite={false}
+            />
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0, 0.55]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.024, 0.026, 0.02, 20]} />
+        <meshStandardMaterial color="#2b3036" />
+      </mesh>
+    </group>
+  );
+}
+
+/** HMI 모니터: 라인 상태 · 카운터를 화면 텍스처로 그림(0.5초마다) */
+function HmiMonitor({ position, yaw }: { position: Vec3; yaw: number }) {
+  const { sceneRef } = useTwin();
+  const { canvas, tex } = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 300;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return { canvas: c, tex: t };
+  }, []);
+  useEffect(() => () => tex.dispose(), [tex]);
+  const last = useRef(0);
+  useFrame(({ clock }) => {
+    if (clock.elapsedTime - last.current < 0.5) return;
+    last.current = clock.elapsedTime;
+    const s = sceneRef.current;
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    g.fillStyle = '#0d2b1e';
+    g.fillRect(0, 0, 512, 300);
+    g.fillStyle = '#1b4d36';
+    g.fillRect(0, 0, 512, 44);
+    g.font = 'bold 24px sans-serif';
+    g.fillStyle = '#e8fff2';
+    g.fillText('MINI FACTORY  LINE-01', 16, 31);
+    if (!s) return void (tex.needsUpdate = true);
+    const st = s.line.state;
+    const tone = st === 'RUNNING' ? '#35e06f' : st === 'ERROR' ? '#ff5a4f' : '#ffc21a';
+    g.fillStyle = tone;
+    g.font = 'bold 40px sans-serif';
+    g.fillText(st, 16, 98);
+    const c = s.line.counters;
+    g.font = '24px monospace';
+    g.fillStyle = '#d6f5e3';
+    const rows = [
+      `IN ${c.infeed}   OK ${c.good}   NG ${c.defect}`,
+      `BOX ${c.box_count}/4   CRATE ${c.crate_count}/${c.crate_target}`,
+      `SHIPPED ${c.crates_shipped}`,
+    ];
+    rows.forEach((r, i) => g.fillText(r, 16, 150 + i * 40));
+    if (s.line.error_text) {
+      g.fillStyle = '#ff5a4f';
+      g.fillText(s.line.error_text.slice(0, 28), 16, 285);
+    }
+    tex.needsUpdate = true;
+  });
+  return (
+    <group position={position} rotation={[0, 0, yaw]}>
+      <Block size={[0.1, 0.08, 0.008]} position={[0, 0.02, 0.004]} color="#30363d" />
+      <mesh position={[0, 0.03, 0.09]}>
+        <boxGeometry args={[0.025, 0.02, 0.17]} />
+        <meshStandardMaterial {...ALU} />
+      </mesh>
+      <group position={[0, 0, 0.24]} rotation={[0.2, 0, 0]}>
+        <Block size={[0.27, 0.025, 0.17]} position={[0, 0.012, 0]} color="#1a1d21" shadow />
+        <mesh position={[0, -0.0015, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[0.25, 0.146]} />
+          <meshBasicMaterial map={tex} side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+export function Workbench() {
+  const { cfg } = useTwin();
+  const [x0, x1] = cfg.workbench.x_range;
+  const [y0, y1] = cfg.workbench.y_range;
+  const h = cfg.workbench.height;
+  const zShelf = -h + 0.07 + 0.012;
+  return (
+    <group>
+      <Frame />
+      <MiniPC position={[x0 + 0.25, y0 + 0.4, zShelf]} />
+      <PlcPanel position={[(x0 + x1) / 2 + 0.5, y1 - PROFILE - 0.01, -h / 2 + 0.02]} />
+      <OperationPanel position={[x0 + 0.2, y0 + 0.12, 0]} />
+      <StackLight position={[x0 + 0.08, y1 - 0.1, 0]} />
+      <HmiMonitor position={[x1 - 0.55, y0 + 0.12, 0]} yaw={0.25} />
+    </group>
+  );
+}

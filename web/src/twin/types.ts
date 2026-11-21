@@ -120,7 +120,12 @@ export interface LineConfig {
   };
   workpiece: { length: number; width: number; height: number; feed_pitch_m: number };
   camera_a: { equipment_code: string; position: Vec3; fov_x: Vec2; fov_y: Vec2 };
-  camera_b: { equipment_code: string; position: Vec3 };
+  camera_b: {
+    equipment_code: string;
+    position: Vec3;
+    /** 예지보전 카메라 용도(belt_tracking · pad_inspection · belt_wear · motor_thermal) */
+    purposes?: string[];
+  };
   delta: {
     equipment_code: string;
     base: Vec3;
@@ -161,5 +166,7 @@ export interface LineConfig {
     program_name: string;
   };
   crate: { size: Vec3; pos: Vec2; floor_z: number; ship_to: Vec2; ship_time_s: number };
+  /** MPS 실습 작업대(상판 = z 0). 아래 캐비닛에 PC · PLC */
+  workbench: { x_range: Vec2; y_range: Vec2; height: number };
   models: Record<string, string | null>;
 }

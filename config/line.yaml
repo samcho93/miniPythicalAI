@@ -36,11 +36,18 @@ camera_a:                # 공작물 검출 [가정값] 12장 4번
   period_s: 0.2
   calibration: config/calibration/camera_a.yaml
 
-camera_b:                # 예지보전 비전 (벨트 사행 / 흡착 패드) [가정값]
+camera_b:                # 예지보전 비전 [가정값]
   equipment_code: CAM-B
   position: [0.95, -0.28, 0.40]
   image_size: [320, 240]
   period_s: 10.0
+  # 용도(여러 개 선택 가능, 순서대로 촬영 · 측정 · 저장). 사용할 수 있는 값:
+  #   belt_tracking  벨트 사행(mm)         → CONV-01  belt_offset
+  #   pad_inspection 델타 흡착 패드 오염(%) → DELTA-01 pad_contamination
+  #   belt_wear      벨트 표면 마모(%)      → CONV-01  belt_wear
+  #   motor_thermal  컨베이어 모터 열화상(°C, 최고 온도) → CONV-01 motor_hotspot
+  # 측정값은 vision_pdm_event 에 저장되고 예지보전 특징(feature_window)에 들어갑니다.
+  purposes: [belt_tracking, pad_inspection]
 
 delta:                   # [가정값] 12장 2번
   equipment_code: DELTA-01
@@ -92,8 +99,13 @@ reporting:
   auto_start_work_order: true    # RUNNING 작업오더가 없으면 가장 오래된 대기 오더를 시작
   auto_ship: true                # 적재함 출고 시 ERP 출고까지 자동 확정
 
-models:                  # public/models/ 의 파일만 교체하면 되도록 경로를 여기서 지정. null = 프리미티브 사용
-  ur3: null
+workbench:               # MPS 실습 작업대: 상판 윗면 = 월드 z 0, 아래 유리 캐비닛에 PC · PLC(제어반)
+  x_range: [-0.20, 2.12]
+  y_range: [-0.48, 0.80]
+  height: 0.85                   # 바닥 → 상판 높이
+
+models:                  # web/public/ 기준 경로. 파일만 교체하면 되도록 여기서 지정. null = 프리미티브 사용
+  ur3: models/ur3/ur3.urdf       # UR3(CB3) URDF + ur_description 메시(BSD, models/ur3/NOTICE.md)
   delta: null
   conveyor: null
   box: null

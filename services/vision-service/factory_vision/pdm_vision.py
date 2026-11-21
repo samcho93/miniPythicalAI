@@ -1,4 +1,9 @@
-"""카메라 B: 예지보전 비전 (벨트 사행량, 흡착 패드 오염도)."""
+"""카메라 B: 예지보전 비전. 용도(PURPOSES)는 config/line.yaml camera_b.purposes 에서 고릅니다.
+
+벨트 사행 · 흡착 패드 오염 · 벨트 마모 · 모터 과열(열화상).
+"""
+
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -34,3 +39,69 @@ def pad_contamination_pct(image: Image) -> float | None:
     cv2.circle(mask, (int(round(cx)), int(round(cy))), int(radius * 0.94), 255, -1)
     inside = mask > 0
     return float(100.0 * np.count_nonzero(inside & (bright == 0)) / np.count_nonzero(inside))
+
+
+def belt_wear_pct(image: Image) -> float | None:
+    """벨트 표면 중 밝게 드러난(마모된) 면적 비율(%)."""
+    blur = cv2.GaussianBlur(image, (5, 5), 0)
+    if float(blur.mean()) < 5:
+        return None
+    worn = blur > 82
+    return float(100.0 * np.count_nonzero(worn) / worn.size)
+
+
+THERMAL_MIN_C, THERMAL_MAX_C = 20.0, 120.0
+
+
+def motor_hotspot_c(image: Image) -> float | None:
+    """열화상(그레이스케일 = 20~120 °C 선형)에서 가장 뜨거운 지점 온도(°C)."""
+    blur = cv2.GaussianBlur(image, (7, 7), 0)
+    peak = float(np.max(blur))
+    if peak <= 0:
+        return None
+    return THERMAL_MIN_C + peak / 255.0 * (THERMAL_MAX_C - THERMAL_MIN_C)
+
+
+def thermal_to_color(gray: Image) -> NDArray[np.uint8]:
+    """열화상 그레이스케일 → 색상표(INFERNO) BGR(표시용)."""
+    out: NDArray[np.uint8] = np.asarray(cv2.applyColorMap(gray, cv2.COLORMAP_INFERNO), np.uint8)
+    return out
+
+
+# ------------------------------------------------------------------ 카메라 B 용도
+@dataclass(frozen=True)
+class PdmPurpose:
+    """예지보전 카메라 용도: 무엇을 찍어(target) 어떤 값(metric)을 재는지."""
+
+    key: str
+    label: str
+    equipment_code: str  # 감시 대상 설비
+    metric: str  # 센서 값 · 특징 이름
+    metric_key: str  # vision_pdm_event.metrics 의 키
+    unit: str
+    thermal: bool = False
+
+
+PURPOSES: dict[str, PdmPurpose] = {
+    p.key: p for p in (
+        PdmPurpose("belt_tracking", "벨트 사행", "CONV-01", "belt_offset", "belt_offset_mm", "mm"),
+        PdmPurpose("pad_inspection", "흡착 패드 오염", "DELTA-01", "pad_contamination",
+                   "pad_contamination_pct", "%"),
+        PdmPurpose("belt_wear", "벨트 마모", "CONV-01", "belt_wear", "belt_wear_pct", "%"),
+        PdmPurpose("motor_thermal", "모터 과열(열화상)", "CONV-01", "motor_hotspot",
+                   "motor_hotspot_c", "°C", thermal=True),
+    )
+}
+
+
+def analyze(purpose: str, image: Image, belt_px_per_mm: float = 4.0) -> float | None:
+    """용도별 측정값. 알 수 없는 용도면 ValueError."""
+    if purpose == "belt_tracking":
+        return belt_offset_mm(image, belt_px_per_mm)
+    if purpose == "pad_inspection":
+        return pad_contamination_pct(image)
+    if purpose == "belt_wear":
+        return belt_wear_pct(image)
+    if purpose == "motor_thermal":
+        return motor_hotspot_c(image)
+    raise ValueError(f"알 수 없는 예지보전 카메라 용도: {purpose}")

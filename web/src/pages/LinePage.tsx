@@ -490,7 +490,7 @@ function SyntheticCamera(props: {
     const ctx = ref.current?.getContext('2d');
     if (!ctx || !props.snap) return;
     if (props.id === 'a') drawCameraA(ctx, props.snap, props.cfg);
-    else drawCameraB(ctx, props.snap);
+    else drawCameraB(ctx, props.snap, props.cfg);
   }, [props.id, props.snap, props.cfg]);
   if (!props.snap) return <span className="pip-empty">영상 대기 중</span>;
   return (

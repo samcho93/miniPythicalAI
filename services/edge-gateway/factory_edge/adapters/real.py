@@ -126,8 +126,7 @@ class PlcSummarySensors:
 
 
 class NoPdmCamera:
-    def grab_belt(self) -> Image | None:
-        return None
+    """예지보전 카메라 미설치(실장비 모델 미정, 12장 4번)."""
 
-    def grab_pad(self) -> Image | None:
+    def grab(self, purpose: str) -> Image | None:
         return None

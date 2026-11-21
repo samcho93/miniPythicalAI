@@ -22,7 +22,11 @@ export const DEFAULT_LINE_CONFIG: LineConfig = {
     fov_x: [0.1, 0.4],
     fov_y: [-0.1, 0.1],
   },
-  camera_b: { equipment_code: 'CAM-B', position: [0.95, -0.28, 0.4] },
+  camera_b: {
+    equipment_code: 'CAM-B',
+    position: [0.95, -0.28, 0.4],
+    purposes: ['belt_tracking', 'pad_inspection'],
+  },
   delta: {
     equipment_code: 'DELTA-01',
     base: [0.75, 0.0, 0.55],
@@ -68,7 +72,14 @@ export const DEFAULT_LINE_CONFIG: LineConfig = {
     ship_to: [1.95, 0.5],
     ship_time_s: 3.0,
   },
-  models: { ur3: null, delta: null, conveyor: null, box: null, crate: null },
+  workbench: { x_range: [-0.2, 2.12], y_range: [-0.48, 0.8], height: 0.85 },
+  models: {
+    ur3: 'models/ur3/ur3.urdf',
+    delta: null,
+    conveyor: null,
+    box: null,
+    crate: null,
+  },
 };
 
 /** 서버 설정을 기본값 위에 덮어씁니다(누락 키 대비, 1단계 깊이 병합). */

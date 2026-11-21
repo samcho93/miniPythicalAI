@@ -371,6 +371,8 @@ export class MockLine {
       s('CONV-01', 'current', 0.2 + 1.2 * run + n(0.05), 'A'),
       s('CONV-01', 'temp', 40 + n(0.3), '°C'),
       s('CONV-01', 'belt_offset', 0.4 + n(0.2), 'mm'),
+      s('CONV-01', 'belt_wear', 3.2 + n(0.3), '%'),
+      s('CONV-01', 'motor_hotspot', 42 + 6 * run + n(0.4), '°C'),
       s('DELTA-01', 'current', this.deltaState === 'IDLE' ? 0.8 : 1.7 + n(0.1), 'A'),
       s('DELTA-01', 'temp', 38 + n(0.3), '°C'),
       s('DELTA-01', 'vacuum', this.holding ? -69 + n(1) : 0, 'kPa'),
