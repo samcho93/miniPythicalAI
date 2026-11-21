@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     minio_root_password: str = ""
     minio_bucket: str = "factory"
 
+    # 웹 화면(빌드 결과 web/dist). 설정하면 통합 백엔드가 같은 포트에서 화면도 제공(로컬 단일 서버)
+    web_dist: str = ""
+
     # 시뮬레이터
     sim_seed: int = 0
     sim_autostart: bool = False  # true 면 기동 직후 라인을 RUNNING 으로

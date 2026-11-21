@@ -3,6 +3,7 @@ from factory_common.models.ai import (
     FaultInjectionEvent,
     FeatureWindow,
     InferenceResult,
+    LlmAdvice,
     ModelRegistry,
     PdmAlert,
 )
@@ -62,6 +63,7 @@ __all__ = [
     "LotGenealogy",
     "MaintenanceOrder",
     "ModelRegistry",
+    "LlmAdvice",
     "PdmAlert",
     "PlcTagLog",
     "ProductionPlan",

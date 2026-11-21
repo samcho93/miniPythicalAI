@@ -298,15 +298,20 @@ class FactorySim:
         sev = dict.fromkeys(FAULT_TYPES, 0.0)
         for f in self.faults:
             if f.active(self.t):
-                sev[f.fault_type] = max(sev[f.fault_type], f.severity)
+                sev[f.fault_type] = max(sev[f.fault_type], f.level(self.t))
         return sev
 
-    def inject_fault(self, fault_type: str, severity: float, duration_s: float | None) -> Fault:
+    def inject_fault(
+        self, fault_type: str, severity: float, duration_s: float | None,
+        ramp_s: float = 0.0, start_severity: float = 0.0,
+    ) -> Fault:
+        """고장 주입. ramp_s > 0 이면 start_severity 에서 severity 까지 서서히 열화합니다."""
         if fault_type not in FAULT_TYPES:
             raise ValueError(f"알 수 없는 고장 유형: {fault_type}")
         self._fault_seq += 1
         end = None if duration_s is None else self.t + duration_s
-        fault = Fault(self._fault_seq, fault_type, min(max(severity, 0.0), 1.0), self.t, end)
+        fault = Fault(self._fault_seq, fault_type, min(max(severity, 0.0), 1.0), self.t, end,
+                      max(ramp_s, 0.0), min(max(start_severity, 0.0), 1.0))
         self.faults.append(fault)
         return fault
 

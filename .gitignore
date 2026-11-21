@@ -24,12 +24,16 @@ data/
 # Node
 node_modules/
 web/dist/
+web/dist-demo/
 web/test-results/
 web/playwright-report/
 web/tsconfig.tsbuildinfo
 
 # Claude 실행 설정(개인 포트 등)
 .claude/
+
+# 포터블 Python · Node.js (scripts/local-run.ps1 이 자동 설치)
+.runtime/
 
 # 기타
 .DS_Store

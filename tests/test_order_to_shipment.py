@@ -1,5 +1,7 @@
 """1단계 완료 기준: 주문 → 작업오더 → 실적 → 출고 → ERP 재고 반영 (API 수준 e2e)."""
 
+from typing import Any
+
 import httpx
 import pytest
 from sqlalchemy import func, select
@@ -176,7 +178,7 @@ def test_shipment_guards(seeded: Stack) -> None:
     order, _, wo = released_work_order(s, qty=10)
     line_id = order["lines"][0]["id"]
 
-    def ship(qty: int) -> httpx.Response:
+    def ship(qty: int) -> Any:
         return s.erp.post(
             "/api/erp/shipments",
             json={

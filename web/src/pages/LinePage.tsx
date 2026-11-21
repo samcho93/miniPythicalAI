@@ -321,6 +321,8 @@ interface Fault {
   severity: number;
   started_at: string;
   ended_at: string | null;
+  source?: string;
+  ramp_s?: number | null;
 }
 const FAULT_TYPES = ['imbalance', 'bearing', 'belt', 'vacuum_leak', 'pad_contamination'];
 const IO_SIGNALS = [
@@ -340,6 +342,14 @@ function SimPanel() {
     queryKey: ['sim-io'],
     queryFn: () => get<Record<string, boolean>>('/sim/io'),
     refetchInterval: 3000,
+  });
+  const plan = useQuery({
+    queryKey: ['sim-maintenance-plan'],
+    queryFn: () =>
+      get<{ enabled: boolean; next_in_s: number | null; generated: number }>(
+        '/sim/maintenance-plan',
+      ),
+    refetchInterval: 5000,
   });
   const [form, setForm] = useState({ fault_type: 'bearing', severity: 0.6, duration_s: 120 });
   const inject = useAction(
@@ -405,6 +415,18 @@ function SimPanel() {
             </button>
           </form>
           <ErrorNote message={inject.error ?? end.error ?? setIo.error} />
+          {plan.data && (
+            <p className="muted small" data-testid="maintenance-plan">
+              무작위 유지보수 포인트:{' '}
+              {plan.data.enabled
+                ? `켜짐 · 지금까지 ${plan.data.generated}건 · 다음 발생 ${
+                    plan.data.next_in_s === null
+                      ? '-'
+                      : `약 ${Math.ceil(plan.data.next_in_s / 60)}분 후`
+                  } (정비 오더를 완료하면 해당 설비 열화가 해소됩니다)`
+                : '꺼짐 (config/line.yaml maintenance_sim.enabled)'}
+            </p>
+          )}
           {active.length === 0 ? (
             <p className="state small">주입 중인 고장 없음</p>
           ) : (
@@ -415,7 +437,10 @@ function SimPanel() {
                     {label(f.fault_type)}
                   </ToneBadge>
                   <span className="grow small">
-                    {f.equipment_code} · 강도 {f.severity.toFixed(1)} · {fmtTime(f.started_at)}
+                    {f.source === 'scheduled' ? '무작위 열화 · ' : ''}
+                    {f.equipment_code} · 강도 {f.severity.toFixed(1)}
+                    {f.ramp_s ? `(${Math.round(f.ramp_s / 60)}분에 걸쳐)` : ''} ·{' '}
+                    {fmtTime(f.started_at)}
                   </span>
                   <button type="button" className="btn-sm" onClick={() => end.run(f.id)}>
                     종료

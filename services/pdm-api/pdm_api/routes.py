@@ -269,3 +269,72 @@ def promote(model_id: int, db: DbDep, x_actor: Annotated[str | None, Header()] =
     db.commit()
     eq = db.get(Equipment, m.equipment_id)
     return _model_out(m, eq.code if eq else "")
+
+
+# --- LLM 정비 권고 (factory_ai.llm) ------------------------------------------------
+class AdviceIn(BaseModel):
+    alert_id: int | None = None
+    equipment_code: str | None = None
+
+
+def _advice_out(row: Any) -> dict[str, Any]:
+    return {"id": row.id, "created_at": row.created_at.isoformat() if row.created_at else None,
+            "alert_id": row.alert_id, "provider": row.provider, "model": row.model,
+            "status": row.status, "advice": row.advice, "error": row.error,
+            "latency_ms": row.latency_ms, "input_tokens": row.input_tokens,
+            "output_tokens": row.output_tokens, "requested_by": row.requested_by}
+
+
+@router.get("/llm/status")
+def llm_status() -> dict[str, Any]:
+    """현재 권고 제공자. rules = LLM 미사용(기본), anthropic = Claude."""
+    from factory_ai.llm import advisor_from_env
+
+    adv = advisor_from_env()
+    return {"provider": adv.provider, "model": adv.model, "llm": adv.provider != "rules",
+            "note": "AI 는 권고만 합니다. 정지 · 감속 판단은 PLC 와 사람이 합니다."}
+
+
+@router.get("/llm/context")
+def llm_context(request: Request, db: DbDep, alert_id: int | None = None,
+                equipment_code: str | None = None) -> dict[str, Any]:
+    """LLM 에 넣는 컨텍스트(JSON) — 외부 LLM · 에이전트 연동에도 그대로 쓸 수 있습니다."""
+    from factory_ai.llm import build_context
+
+    if alert_id is None and not equipment_code:
+        raise HTTPException(422, "alert_id 또는 equipment_code 가 필요합니다.")
+    try:
+        return build_context(db, alert_id=alert_id, equipment_code=equipment_code,
+                             now=_now(request))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/llm/advice", status_code=201)
+def llm_advice_create(body: AdviceIn, request: Request, db: DbDep,
+                      x_actor: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+    from factory_ai.llm import advisor_from_env, generate_advice
+
+    if body.alert_id is None and not body.equipment_code:
+        raise HTTPException(422, "alert_id 또는 equipment_code 가 필요합니다.")
+    actor = decode_actor(x_actor) or "anonymous"
+    try:
+        row = generate_advice(db, advisor_from_env(), alert_id=body.alert_id,
+                              equipment_code=body.equipment_code, now=_now(request),
+                              requested_by=actor)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    write_audit(db, "pdm-api", actor, "pdm.llm.advice", str(row.id), body.model_dump())
+    db.commit()
+    return _advice_out(row)
+
+
+@router.get("/llm/advice")
+def llm_advice_list(db: DbDep, alert_id: int | None = None, limit: int = 20
+                    ) -> list[dict[str, Any]]:
+    from factory_common.models import LlmAdvice
+
+    stmt = select(LlmAdvice).order_by(LlmAdvice.id.desc()).limit(min(max(limit, 1), 200))
+    if alert_id is not None:
+        stmt = stmt.where(LlmAdvice.alert_id == alert_id)
+    return [_advice_out(r) for r in db.scalars(stmt)]

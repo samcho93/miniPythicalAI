@@ -45,3 +45,26 @@ def test_seed_is_idempotent(database: str) -> None:
     assert first["item"] == 3 and first["order"] == 1
     assert all(v == 0 for v in second.values())
     assert codes == ["FG-BOX4", "PK-BOX", "WP-RECT"]
+
+
+def test_backend_serves_built_web_with_spa_fallback(tmp_path, database) -> None:  # type: ignore[no-untyped-def]
+    """WEB_DIST 를 주면 같은 포트에서 화면 · 정적 파일 · API 를 함께 제공한다(로컬 단일 서버)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from factory_app.main import mount_web
+    from factory_common.api import health_router
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app</html>", encoding="utf-8")
+    (tmp_path / "assets" / "a.js").write_text("console.log(1)", encoding="utf-8")
+    app = FastAPI()
+    app.include_router(health_router("t"))
+    mount_web(app, tmp_path)
+    c = TestClient(app)
+    assert c.get("/all").text == "<html>app</html>"
+    assert c.get("/line").status_code == 200
+    assert c.get("/assets/a.js").text == "console.log(1)"
+    assert c.get("/health/ready").json()["status"] == "ready"
+    assert c.get("/api/nope").status_code == 404
+    assert c.get("/../secret").text == "<html>app</html>"  # 폴더 밖은 열지 않음

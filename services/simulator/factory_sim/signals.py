@@ -21,9 +21,20 @@ class Fault:
     severity: float
     started_t: float
     end_t: float | None = None
+    ramp_s: float = 0.0  # > 0 이면 열화가 서서히 진행(시작 강도 → severity 까지 선형)
+    start_severity: float = 0.0
 
     def active(self, t: float) -> bool:
         return self.started_t <= t and (self.end_t is None or t < self.end_t)
+
+    def level(self, t: float) -> float:
+        """t 시점의 고장 강도(0~1). 램프 중이면 시작 강도에서 목표 강도로 증가."""
+        if not self.active(t):
+            return 0.0
+        if self.ramp_s <= 0:
+            return self.severity
+        a = min(1.0, (t - self.started_t) / self.ramp_s)
+        return self.start_severity + (self.severity - self.start_severity) * a
 
 
 class SensorModel:

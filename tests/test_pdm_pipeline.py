@@ -46,6 +46,14 @@ def test_fault_injection_to_alert_to_maintenance(plant: Plant) -> None:
     mos = p.client.get("/api/mes/maintenance").json()
     assert mos[0]["source"] == "PDM_ALERT" and mos[0]["mo_no"] == alerts[0]["maintenance_order_no"]
 
+    # 알람 → 정비 권고(기본 규칙 기반): 근거 특징에서 원인 · 조치, 안전 절차가 먼저
+    adv = p.client.post("/api/pdm/llm/advice", json={"alert_id": alerts[0]["id"]}).json()
+    assert adv["status"] == "OK" and adv["alert_id"] == alerts[0]["id"]
+    assert adv["advice"]["recommended_actions"][0].startswith("에너지 차단")
+    assert any("진동" in c for c in adv["advice"]["likely_causes"])
+    ctx = p.client.get("/api/pdm/llm/context", params={"alert_id": alerts[0]["id"]}).json()
+    assert ctx["alert"]["evidence"] and ctx["inference_recent"]
+
     snap = p.client.get("/api/line/state").json()
     assert snap["pdm"]["equipment_levels"]["CONV-01"] in ("WARNING", "CRITICAL")
     assert snap["line"]["state"] == "RUNNING"  # AI 는 권고만: 라인은 계속 운전

@@ -90,6 +90,24 @@ sensors:                 # [가정값] 12장 5번
   state_period_s: 1.0
   air_pressure_min_mpa: 0.45
 
+maintenance_sim:         # 무작위 유지보수 포인트(시뮬레이터 전용) — 예지보전이 탐지할 열화를 자동으로 만듭니다
+  enabled: true
+  seed: null                     # 숫자를 넣으면 같은 순서로 재현(null = SIM_SEED)
+  first_after_min: 10            # 기동 후 첫 발생까지(분)
+  mean_interval_min: 30          # 평균 발생 간격(분, 지수분포)
+  min_gap_min: 5                 # 최소 간격(분)
+  max_active: 1                  # 동시에 진행되는 열화 수 상한(정비로 해소되어야 다음 발생)
+  start_severity: 0.05           # 열화 시작 강도(0~1)
+  max_severity: [0.4, 0.9]       # 최종 강도 범위(무작위)
+  ramp_min: [10, 40]             # 최종 강도까지 걸리는 시간 범위(분, 무작위) — 서서히 나빠짐
+  types:                         # 고장 유형별 가중치(0 이면 발생 안 함)
+    bearing: 2                   # CONV-01 베어링 결함
+    imbalance: 1                 # CONV-01 불균형
+    belt: 2                      # CONV-01 벨트 이상(사행 · 마모)
+    vacuum_leak: 1               # DELTA-01 진공 누설
+    pad_contamination: 2         # DELTA-01 흡착 패드 오염
+  resolve_on_maintenance: true   # MES 정비 오더 완료 시 그 설비의 열화 해소(정비 수행)
+
 pdm:
   feature_window_s: 5.0
   warn_consecutive: 3            # 임계 초과가 연속 n회면 주의

@@ -24,7 +24,7 @@ test('라인 3D 트윈이 목 스냅샷으로 렌더되고 공정이 진행된�
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/line?mock=1');
-  await expect(page.getByTestId('twin').locator('canvas')).toBeVisible();
+  await expect(page.getByTestId('twin').locator('canvas[data-engine]')).toBeVisible();
   await expect
     .poll(async () => (await twinStats(page))?.frames ?? 0, { timeout: 30_000 })
     .toBeGreaterThan(20);
@@ -61,7 +61,7 @@ test('저품질 모드와 WebGL 미지원 대체 화면', async ({ page }) => {
   await page.goto('/line?mock=1&nowebgl=1');
   await expect(page.getByText('WebGL 을 사용할 수 없습니다')).toBeVisible();
   await expect(page.getByTestId('fallback-table')).toContainText('적재함');
-  await expect(page.locator('canvas')).toHaveCount(0);
+  await expect(page.locator('canvas[data-engine]')).toHaveCount(0);
 });
 
 test('/all 은 2×2 iframe 이고 제목 클릭으로 확대·복귀한다', async ({ page }) => {
@@ -69,7 +69,7 @@ test('/all 은 2×2 iframe 이고 제목 클릭으로 확대·복귀한다', asy
   await expect(page.locator('.all-cell iframe')).toHaveCount(4);
   await expect(page.locator('.all-cell:visible')).toHaveCount(4);
   const line = page.frameLocator('iframe[title="미니공장 라인 (3D)"]');
-  await expect(line.locator('canvas')).toBeVisible({ timeout: 30_000 });
+  await expect(line.locator('canvas[data-engine]')).toBeVisible({ timeout: 30_000 });
   await expect(line.locator('.topbar')).toHaveCount(0); // embed: 내비 숨김
   await page.waitForTimeout(3000);
   await page.screenshot({ path: shot('all-grid') });
@@ -79,6 +79,23 @@ test('/all 은 2×2 iframe 이고 제목 클릭으로 확대·복귀한다', asy
   await page.screenshot({ path: shot('all-zoomed') });
   await page.getByRole('button', { name: /미니공장 라인/ }).click();
   await expect(page.locator('.all-cell:visible')).toHaveCount(4);
+
+  // 사용자 배치: 프리셋 · 경계선(키보드) · 저장 후 새로고침해도 유지
+  await page.getByRole('button', { name: '왼쪽 크게' }).click();
+  await expect(page.locator('[data-cell="dashboard"]')).toHaveCSS('grid-row-start', '1');
+  await expect(page.locator('[data-cell="dashboard"]')).toHaveCSS('grid-row-end', '4');
+  const split = page.getByRole('separator', { name: '왼쪽 · 오른쪽 크기' });
+  await split.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(split).toHaveAttribute('aria-valuenow', '55');
+  await page.reload();
+  await expect(page.getByRole('button', { name: '왼쪽 크게' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.screenshot({ path: shot('all-big-left') });
+  await page.getByRole('button', { name: '초기화' }).click();
+  await expect(page.getByRole('button', { name: '2×2' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('백엔드가 없으면 깨지지 않고 연결 끊김을 표시한다', async ({ page, baseURL }) => {

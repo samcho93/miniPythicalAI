@@ -97,3 +97,33 @@ POST /api/erp/inventory/production-receipts
 `PlcAdapter`, `DeltaRobotAdapter(pick/place/home/get_state)`, `UrAdapter(get_state/dashboard)`,
 `SensorAdapter`, `CameraAdapter`, `PdmCameraAdapter`. sim 구현은 `adapters/sim.py`,
 실제는 `adapters/mc.py`(MC 3E) · `adapters/real.py`(UR Dashboard/RTDE, OpenCV, 델타 스텁).
+
+## 10. 무작위 유지보수 포인트 (`factory_app/maintenance_sim.py`, sim 전용)
+
+- 설정 `config/line.yaml` `maintenance_sim`: 평균 간격(지수분포) · 최소 간격 · 첫 발생 시각 · 유형별 가중치 · 최종 강도 범위 · 진행 시간 범위.
+- 발생 시 `fault_injection_event`(source=`scheduled`, `ramp_s`, `start_severity`) 기록 → 특징 창 라벨의 출처.
+  시뮬레이터 강도는 `start_severity` → `severity` 로 `ramp_s` 동안 선형 증가(RUL 학습용 진행형 열화).
+- MES 정비 오더가 `CLOSED` 되면 그 설비의 진행 중 열화를 끝내고 `resolved_by_mo_id` 기록(`resolve_on_maintenance`).
+- `GET /sim/maintenance-plan` → `{enabled, config, next_in_s, active_fault_ids, generated}`.
+  `POST /sim/faults` 는 `ramp_s` 를 받아 수동으로도 진행형 열화를 넣을 수 있음.
+
+## 11. 예지보전 카메라 용도 (`factory_vision/pdm_vision.py` `PURPOSES`)
+
+| 용도(`camera_b.purposes`) | 대상 설비 | 측정값(metrics 키 → 센서 · 특징) |
+|---|---|---|
+| `belt_tracking` | CONV-01 | `belt_offset_mm` → `belt_offset` / `belt_offset_abs` |
+| `pad_inspection` | DELTA-01 | `pad_contamination_pct` → `pad_contamination` |
+| `belt_wear` | CONV-01 | `belt_wear_pct` → `belt_wear` |
+| `motor_thermal` | CONV-01 | `motor_hotspot_c` → `motor_hotspot` (열화상, 20~120 °C 선형) |
+
+- 어댑터: `PdmCameraAdapter.grab(purpose) -> Image | None`. MQTT `factory/{line}/vision/pdm/{purpose}`.
+
+## 12. LLM 정비 권고 (`factory_ai/llm.py`, `/api/pdm/llm/*`)
+
+- 제공자 `LLM_PROVIDER`: `rules`(기본, 외부 호출 없음) / `anthropic`(Claude, 기본 모델 `claude-opus-5-5`, `LLM_MODEL` · `LLM_EFFORT`).
+  새 제공자는 `Advisor` 프로토콜(`advise(ctx, prompt) -> AdviceResult`)만 구현하면 됩니다.
+- `GET /api/pdm/llm/status`, `GET /api/pdm/llm/context?alert_id=|equipment_code=` (LLM 입력 JSON: 설비 · 알람 · 근거 · 최근 추론 · 최신 특징 · 운전조건 · 정비 이력, 학습 라벨 제외),
+  `POST /api/pdm/llm/advice {alert_id?|equipment_code?}` (감사 로그), `GET /api/pdm/llm/advice?alert_id=`.
+- 출력 형식 `MaintenanceAdvice`: summary, urgency(LOW/MEDIUM/HIGH), likely_causes[], recommended_actions[], checks_before_restart[], notes.
+  Claude 는 구조화 출력(JSON 스키마)으로 받고, 실패 · 거절 시 규칙 기반 권고를 대신 저장합니다(status 로 구분).
+- 불변 원칙 4: 권고만 하며 PLC 정지 · 감속 · 안전 회로에는 관여하지 않습니다.

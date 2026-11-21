@@ -7,10 +7,12 @@ ERP↔MES 서비스 간 호출은 자기 자신(PEER_URL)으로 HTTP 를 보내 
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 
 from erp_api.routers import inventory, master, orders, plans, shipments
 from factory_app.dashboard import router as dashboard_router
@@ -53,7 +55,29 @@ def create_app(start_runtime: bool = True, peer: Any = None) -> FastAPI:
     app.include_router(sim_router)
     app.include_router(pdm_router)
     app.include_router(dashboard_router)
+    if settings.web_dist:
+        mount_web(app, Path(settings.web_dist))
     return app
+
+
+API_PREFIXES = ("api/", "sim/", "health", "docs", "redoc", "openapi.json")
+
+
+def mount_web(app: FastAPI, dist: Path) -> None:
+    """빌드된 웹(web/dist)을 같은 포트에서 제공합니다. 화면 경로(/all 등)는 index.html 로(SPA)."""
+    root = dist.resolve()
+    index = root / "index.html"
+    if not index.is_file():
+        return
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def web(full_path: str) -> FileResponse:
+        if full_path.startswith(API_PREFIXES):
+            raise HTTPException(404, "찾을 수 없습니다.")
+        target = (root / full_path).resolve()
+        if full_path and target.is_file() and target.is_relative_to(root):
+            return FileResponse(target)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

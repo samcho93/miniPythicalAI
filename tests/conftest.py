@@ -99,7 +99,9 @@ def plant(database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     with TestClient(app) as client:
         client.headers["X-Actor"] = "tester"
         app.state.peer = client
-        rt = Runtime(client, store=store, origin=datetime(2026, 11, 21, 0, 0, tzinfo=UTC))
+        # TestClient 는 httpx2 응답을 돌려줌(런타임 기본 피어는 httpx.Client) — 형태는 같음
+        rt = Runtime(client, store=store,  # type: ignore[arg-type]
+                     origin=datetime(2026, 11, 21, 0, 0, tzinfo=UTC))
         app.state.runtime = rt
         yield Plant(client=client, app=app, runtime=rt)
         rt.bus.close()

@@ -91,6 +91,145 @@ interface PdmAlert {
   maintenance_order_no: string | null;
 }
 
+interface MaintenanceAdvice {
+  summary: string;
+  urgency: 'LOW' | 'MEDIUM' | 'HIGH';
+  likely_causes: string[];
+  recommended_actions: string[];
+  checks_before_restart: string[];
+  notes: string;
+}
+interface AdviceRow {
+  id: number;
+  created_at: string | null;
+  alert_id: number | null;
+  provider: string;
+  model: string;
+  status: 'OK' | 'ERROR' | 'REFUSED';
+  advice: MaintenanceAdvice | null;
+  error: string | null;
+  latency_ms: number | null;
+}
+interface LlmStatus {
+  provider: string;
+  model: string;
+  llm: boolean;
+}
+
+const URGENCY: Record<MaintenanceAdvice['urgency'], { text: string; tone: string }> = {
+  HIGH: { text: '▲ 긴급', tone: 'bad' },
+  MEDIUM: { text: '● 계획 정비', tone: 'warn' },
+  LOW: { text: '○ 관찰', tone: 'ok' },
+};
+
+/** AI(LLM 또는 규칙) 정비 권고 — 권고만 하며 판단 · 조치는 사람이 합니다(불변 원칙 4). */
+function AdviceCard(props: {
+  latest: AdviceRow | null;
+  onAsk: (code: string) => void;
+  pending: boolean;
+  error: string | null;
+}) {
+  const status = useQuery({
+    queryKey: ['llm-status'],
+    queryFn: () => get<LlmStatus>('/api/pdm/llm/status'),
+    staleTime: 60_000,
+  });
+  const history = useList<AdviceRow>('llm-advice', '/api/pdm/llm/advice?limit=8', 10000);
+  const a = props.latest ?? history.rows[0] ?? null;
+  const st = status.data;
+  return (
+    <Card
+      title={
+        <>
+          AI 정비 권고{' '}
+          <span className="muted small">
+            {st ? (st.llm ? `LLM · ${st.model}` : '규칙 기반(LLM 미연결)') : ''}
+          </span>
+        </>
+      }
+    >
+      <p className="muted small" style={{ marginTop: 0 }}>
+        알람 · 추론 점수 · 최근 특징 · 정비 이력을 묶어 권고를 만듭니다. AI 는 권고만 하고, 라인
+        정지 · 감속은 PLC 와 담당자가 판단합니다. LLM 연결은 서버 <code>.env</code> 의{' '}
+        <code>LLM_PROVIDER=anthropic</code> 과 API 키로 켭니다.
+      </p>
+      <div className="form-row">
+        {['CONV-01', 'DELTA-01'].map((code) => (
+          <button
+            key={code}
+            type="button"
+            disabled={props.pending}
+            onClick={() => props.onAsk(code)}
+          >
+            {props.pending
+              ? '생성 중…'
+              : `${code === 'CONV-01' ? '컨베이어' : '델타 로봇'} 상태로 권고 받기`}
+          </button>
+        ))}
+      </div>
+      <ErrorNote message={props.error} />
+      {a ? (
+        <div className="advice" data-testid="advice">
+          <div className="advice-head">
+            {a.advice && (
+              <span className={`chip tone-${URGENCY[a.advice.urgency].tone}`}>
+                {URGENCY[a.advice.urgency].text}
+              </span>
+            )}
+            <span className="muted small">
+              {a.provider}/{a.model} · {a.created_at ? fmtTime(a.created_at) : ''}
+              {a.latency_ms !== null ? ` · ${a.latency_ms} ms` : ''}
+              {a.alert_id !== null ? ` · 알람 #${a.alert_id}` : ''}
+            </span>
+          </div>
+          {a.status !== 'OK' && (
+            <p className="small" role="alert">
+              ▲ {a.status === 'REFUSED' ? '모델이 답변을 거절했습니다' : 'LLM 호출 실패'}: {a.error}{' '}
+              — 아래는 규칙 기반 대체 권고입니다.
+            </p>
+          )}
+          {a.advice && (
+            <>
+              <p>
+                <strong>{a.advice.summary}</strong>
+              </p>
+              <div className="advice-cols">
+                <div>
+                  <h4>가능한 원인</h4>
+                  <ul>
+                    {a.advice.likely_causes.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <h4>권장 조치</h4>
+                  <ol>
+                    {a.advice.recommended_actions.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ol>
+                </div>
+                <div>
+                  <h4>재가동 전 확인</h4>
+                  <ul>
+                    {a.advice.checks_before_restart.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <p className="muted small">{a.advice.notes}</p>
+            </>
+          )}
+        </div>
+      ) : (
+        <p className="state">아직 권고가 없습니다. 알람의 「AI 권고」나 위 버튼을 누르세요.</p>
+      )}
+    </Card>
+  );
+}
+
 function useList<T>(key: string, path: string, refetchMs = 3000) {
   const q = useQuery({
     queryKey: [key, path],
@@ -576,6 +715,13 @@ function MaintenanceTab() {
     ['mes-maintenance'],
   );
   const ack = useAction((id: number) => post(`/api/pdm/alerts/${id}/ack`), ['pdm-alerts']);
+  const [latest, setLatest] = useState<AdviceRow | null>(null);
+  const advise = useAction(
+    (body: { alert_id?: number; equipment_code?: string }) =>
+      post<AdviceRow>('/api/pdm/llm/advice', body),
+    ['llm-advice'],
+    setLatest,
+  );
   const code = (id: number) => eq.rows.find((e) => e.id === id)?.code ?? `#${id}`;
   return (
     <div className="stack">
@@ -606,6 +752,19 @@ function MaintenanceTab() {
               { head: '상태', cell: (r) => <Badge code={r.status} /> },
               {
                 head: '',
+                cell: (r) => (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    disabled={advise.pending}
+                    onClick={() => advise.run({ alert_id: r.id })}
+                  >
+                    AI 권고
+                  </button>
+                ),
+              },
+              {
+                head: '',
                 cell: (r) =>
                   r.status === 'OPEN' ? (
                     <button
@@ -622,6 +781,12 @@ function MaintenanceTab() {
           />
         </QueryState>
       </Card>
+      <AdviceCard
+        latest={latest}
+        pending={advise.pending}
+        error={advise.error}
+        onAsk={(c) => advise.run({ equipment_code: c })}
+      />
       <Card title="정비 오더">
         <form
           className="form-row"

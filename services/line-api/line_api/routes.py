@@ -32,8 +32,10 @@ class RuntimeLike(Protocol):
     cfg: Any
     gateway: Any
     sim: Any
+    maintenance: Any
 
-    def inject_fault(self, fault_type: str, severity: float, duration_s: float | None) -> Any: ...
+    def inject_fault(self, fault_type: str, severity: float, duration_s: float | None,
+                     ramp_s: float = 0.0, start_severity: float = 0.0) -> Any: ...
     def clear_fault(self, fault_id: int) -> Any: ...
     def set_io(self, signal: str, value: bool) -> dict[str, bool]: ...
 
@@ -204,12 +206,14 @@ class FaultIn(BaseModel):
     fault_type: Literal["imbalance", "bearing", "belt", "vacuum_leak", "pad_contamination"]
     severity: float = Field(default=0.6, ge=0.0, le=1.0)
     duration_s: float | None = Field(default=None, gt=0)
+    ramp_s: float = Field(default=0.0, ge=0.0, description="> 0 이면 서서히 열화(초)")
 
 
 def _fault_out(ev: FaultInjectionEvent, code: str) -> dict[str, Any]:
     return {"id": ev.id, "equipment_code": code, "fault_type": ev.fault_type,
             "severity": ev.severity, "started_at": ev.started_at.isoformat(),
-            "ended_at": ev.ended_at.isoformat() if ev.ended_at else None}
+            "ended_at": ev.ended_at.isoformat() if ev.ended_at else None,
+            "source": ev.source, "ramp_s": ev.ramp_s, "resolved_by_mo_id": ev.resolved_by_mo_id}
 
 
 @sim_router.get("/faults")
@@ -224,13 +228,20 @@ def list_faults(rt: SimDep, db: DbDep) -> list[dict[str, Any]]:
 def inject_fault(
     body: FaultIn, rt: SimDep, x_actor: Annotated[str | None, Header()] = None
 ) -> dict[str, Any]:
-    ev = rt.inject_fault(body.fault_type, body.severity, body.duration_s)
+    ev = rt.inject_fault(body.fault_type, body.severity, body.duration_s, body.ramp_s)
     with session_factory()() as db:
         write_audit(db, "simulator", decode_actor(x_actor) or "anonymous", "sim.fault.inject",
                     body.fault_type, body.model_dump())
         db.commit()
         code = db.get(Equipment, ev.equipment_id)
     return _fault_out(ev, code.code if code else "")
+
+
+@sim_router.get("/maintenance-plan")
+def maintenance_plan(rt: SimDep) -> dict[str, Any]:
+    """무작위 유지보수 포인트 설정 · 다음 발생까지 남은 시간 · 진행 중인 열화."""
+    status: dict[str, Any] = rt.maintenance.status(rt.gateway.clock)
+    return status
 
 
 @sim_router.delete("/faults/{fault_id}")

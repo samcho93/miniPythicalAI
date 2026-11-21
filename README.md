@@ -16,15 +16,31 @@ ERP · MES · 미니공장 라인(3D 디지털트윈) · 대시보드와 미니�
 
 `main` 에 `web/` 변경을 푸시하면 `.github/workflows/pages.yml` 이 데모를 다시 배포합니다.
 
-## 바로 실행 (Windows)
+## 바로 실행 (Windows) — 로컬 PC 에서 전체 기능
 
-| 파일 | 하는 일 | 필요 |
-|---|---|---|
-| `run.bat` | 처음엔 가상환경·패키지 설치 → DB 준비 → 백엔드·웹을 새 창으로 실행 → 브라우저로 `/all` 열기. 라인은 자동 기동 | Python 3.11+, Node.js 20+ |
-| `run-demo.bat` | 웹사이트와 같은 정적 데모를 빌드해 http://localhost:4173 에서 열기(서버 없음) | Node.js 20+ |
+| 파일 | 하는 일 |
+|---|---|
+| `run.bat` | **전체 기능**. Python · Node.js 가 없으면 `.runtime\` 에 포터블로 자동 설치(관리자 권한 · 시스템 등록 없음) → 패키지 설치 → 웹 빌드 → DB 준비 → **한 포트(기본 8000)** 에서 API + 화면 + 시뮬레이터 실행 → 브라우저로 `/all`. 끄려면 창에서 Ctrl+C |
+| `run-demo.bat` | 웹사이트와 같은 정적 데모(서버 없음) http://localhost:4173 |
 
-- `run.bat 8200` 처럼 백엔드 포트를 줄 수 있습니다. 8000 이 사용 중이면 8100~8120 중 빈 포트를 고릅니다.
-- 끄려면 열린 백엔드 · 웹 창을 닫습니다.
+- 처음 실행은 내려받기 · 설치로 몇 분 걸리고, 다음부터는 바뀐 것만 다시 설치 · 빌드합니다.
+- **모든 데이터는 이 PC 의 `data\` 폴더**: `dataactory.db`(ERP · MES · 시계열 · 예지보전 · 정비 권고), `data\objects\`(진동 파형 · 비전 이미지 · 모델 파일). 백업은 이 폴더를 복사하면 됩니다.
+- 옵션: `run.bat 8200`(포트), `run.bat -Lan`(같은 네트워크의 다른 PC 에서 접속), `run.bat -Rebuild`(화면 다시 빌드)
+- 자동 설치 출처: Python = NuGet 공식 `python` 패키지(PSF 서명 확인), Node.js = nodejs.org 공식 zip(SHA256 · 서명 확인)
+- 설정은 `.env`(없으면 기본값). LLM 정비 권고를 Claude 로 켜려면 `.env` 에 `LLM_PROVIDER=anthropic` 과 `ANTHROPIC_API_KEY`
+
+## 이번 확장 기능 요약
+
+| 기능 | 위치 · 설정 |
+|---|---|
+| 3D 라인: MPS 실습 작업대(아래 캐비닛 PC · PLC 제어반, 위 컨베이어 · 델타 · UR3 · 조작반 · 경광등 · HMI) | `/line`, `config/line.yaml` `workbench` |
+| UR3 = URDF + 공식 메시(ros-industrial `ur_description`, BSD) | `web/public/models/ur3/` (`NOTICE.md`) |
+| 공급 컨베이어 무정지 · 박스 동시 교체(만재 → UR, 빈 박스 → 적재 위치) | PLC 시퀀스 `plc/st/main_sequence.st` |
+| 실사형 합성 카메라 영상(벨트 질감 · 조명 감광 · 그림자 · 잡음) | 카메라 A/B PiP |
+| 예지보전 카메라 용도 선택: 벨트 사행 · 흡착 패드 · 벨트 마모 · 모터 열화상 | `camera_b.purposes` |
+| 무작위 유지보수 포인트(서서히 진행되는 열화) → 라벨 DB → 정비 오더 완료 시 해소 | `maintenance_sim`, `/sim/maintenance-plan` |
+| LLM 정비 권고(기본 규칙 기반, Claude 연결 준비) · 입력 컨텍스트 API | `/api/pdm/llm/*`, MES → 정비 탭 |
+| 4분할 화면 배치 · 크기 · 자리 바꾸기 | `/all` 위 도구 막대, 경계선 드래그, 제목 끌어 놓기 |
 
 ## 빠른 시작 — Docker 없이 (SQLite, 내부 버스, 로컬 폴더 저장)
 

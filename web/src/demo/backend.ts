@@ -1122,6 +1122,14 @@ route('GET', '/api/pdm/health', (db) =>
       ts: null,
     })),
 );
+route('GET', '/api/pdm/llm/status', () => ({ provider: 'rules', model: 'rules-v1', llm: false }));
+route('GET', '/api/pdm/llm/advice', () => []);
+route('POST', '/api/pdm/llm/advice', () =>
+  fail(
+    403,
+    '정적 데모에는 예지보전 데이터가 쌓이지 않아 정비 권고를 만들 수 없습니다. 로컬 실행(run.bat)에서 사용하세요.',
+  ),
+);
 route('GET', '/api/dashboard/summary', (db, { snap, now }) => summary(db, snap, now));
 route('GET', '/api/line/state', (_db, { snap }) => snap);
 route('GET', '/api/line/config', () => DEFAULT_LINE_CONFIG);

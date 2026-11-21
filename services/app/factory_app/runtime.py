@@ -9,15 +9,19 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+
 from factory_ai.features import extract_features
 from factory_ai.infer import PdmEngine
+from factory_app.maintenance_sim import MaintenanceScheduler, PlannedPoint
 from factory_app.mes_link import HttpLike, MesLink
 from factory_app.recorder import Recorder
 from factory_common.bus import EventBus, create_bus, topic
 from factory_common.db import session_factory
+from factory_common.enums import MaintenanceStatus
 from factory_common.equipment import FAULT_EQUIPMENT, ensure_equipment
 from factory_common.lineconfig import LineConfig, load_line_config, load_plc_map
-from factory_common.models import FaultInjectionEvent, PdmAlert
+from factory_common.models import FaultInjectionEvent, MaintenanceOrder, PdmAlert
 from factory_common.objstore import ObjectStore, create_object_store
 from factory_common.settings import Settings, get_settings
 from factory_common.twin import PdmState
@@ -53,9 +57,15 @@ class Runtime:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.dt = 1.0 / float(self.cfg["tick_hz"])
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()  # run_ai(잠금 안) → 정비 해소 처리가 다시 잡음
         with session_factory()() as db:
             ensure_equipment(db, self.cfg.line_id)
+            # 시작 전에 이미 완료된 정비 오더는 열화 해소 대상이 아님
+            self._seen_mo: set[int] = set(db.scalars(select(MaintenanceOrder.id).where(
+                MaintenanceOrder.status == MaintenanceStatus.CLOSED)))
+        # 무작위 유지보수 포인트(sim 전용, config/line.yaml maintenance_sim)
+        self.maintenance = MaintenanceScheduler.from_config(
+            self.cfg, self._inject_planned, seed=self.settings.sim_seed)
         if self.settings.sim_autostart and self.sim is not None:
             self.gateway.tick(self.dt)
             self.gateway.command("start")
@@ -70,7 +80,14 @@ class Runtime:
             self._requested_mo.add(alert.id)
             self.mes.request_maintenance(alert.id, code, alert.message)
 
+    def _inject_planned(self, point: PlannedPoint) -> int:
+        ev = self.inject_fault(point.fault_type, point.severity, None, ramp_s=point.ramp_s,
+                               start_severity=point.start_severity, source="scheduled")
+        return ev.id
+
     def _process(self, dt: float, sync_mes: bool) -> None:
+        if self.sim is not None:
+            self.maintenance.tick(self.gateway.clock)
         with self.lock:
             self.gateway.tick(dt)
             self.gateway.work_order_no = self.mes.current_work_order
@@ -92,6 +109,38 @@ class Runtime:
                              float(self.cfg["pdm"]["feature_window_s"]))
             self.engine.run(db)
             self._pdm_state = self.engine.pdm_state(db)
+        if self.sim is not None and self.maintenance.conf["resolve_on_maintenance"]:
+            self.resolve_by_maintenance()
+
+    def resolve_by_maintenance(self) -> list[int]:
+        """새로 완료(CLOSED)된 정비 오더의 설비에서 진행 중인 열화를 끝냅니다(= 정비 수행)."""
+        now = self.gateway.now()
+        cleared: list[tuple[int, int]] = []
+        with session_factory()() as db:
+            done = db.scalars(select(MaintenanceOrder).where(
+                MaintenanceOrder.status == MaintenanceStatus.CLOSED)).all()
+            for mo in done:
+                if mo.id in self._seen_mo:
+                    continue
+                self._seen_mo.add(mo.id)
+                faults = db.scalars(select(FaultInjectionEvent).where(
+                    FaultInjectionEvent.equipment_id == mo.equipment_id,
+                    FaultInjectionEvent.started_at <= now)).all()
+                for ev in faults:
+                    if ev.ended_at is not None and ev.ended_at.replace(tzinfo=UTC) <= now:
+                        continue
+                    ev.ended_at = now
+                    ev.resolved_by_mo_id = mo.id
+                    cleared.append((ev.id, mo.id))
+            db.commit()
+        for fault_id, mo_id in cleared:
+            if fault_id in self.fault_ids:
+                with self.lock:
+                    self.sim.clear_fault(self.fault_ids[fault_id])
+            self.maintenance.resolved(fault_id)
+            self.gateway.add_event("MAINT", "LINE-01",
+                                   f"정비 완료(MO {mo_id}) → 열화 해소: 고장 이력 {fault_id}")
+        return [f for f, _ in cleared]
 
     def advance(self, seconds: float) -> None:
         """시뮬레이션 시간을 seconds 만큼 빠르게 진행합니다(MES 연동은 동기 처리)."""
@@ -131,12 +180,14 @@ class Runtime:
         self.bus.close()
 
     # --- 고장 주입 (sim 전용) ------------------------------------------------------
-    def inject_fault(self, fault_type: str, severity: float, duration_s: float | None
+    def inject_fault(self, fault_type: str, severity: float, duration_s: float | None,
+                     ramp_s: float = 0.0, start_severity: float = 0.0, source: str = "manual",
                      ) -> FaultInjectionEvent:
         if self.sim is None:
             raise RuntimeError("시뮬레이션 모드에서만 고장을 주입할 수 있습니다.")
         with self.lock:
-            sim_fault = self.sim.inject_fault(fault_type, severity, duration_s)
+            sim_fault = self.sim.inject_fault(fault_type, severity, duration_s, ramp_s,
+                                              start_severity)
             started = self.gateway.now()
         with session_factory()() as db:
             eq_ids = ensure_equipment(db, self.cfg.line_id)
@@ -144,12 +195,16 @@ class Runtime:
                 equipment_id=eq_ids[FAULT_EQUIPMENT[fault_type]], fault_type=fault_type,
                 severity=sim_fault.severity, started_at=started,
                 ended_at=None if duration_s is None else started + timedelta(seconds=duration_s),
+                source=source, ramp_s=ramp_s or None,
+                start_severity=start_severity if ramp_s else None,
             )
             db.add(ev)
             db.commit()
         self.fault_ids[ev.id] = sim_fault.id
+        what = "유지보수 포인트(무작위 열화)" if source == "scheduled" else "고장 주입"
+        ramp = f", {ramp_s / 60:.0f}분에 걸쳐 진행" if ramp_s else ""
         self.gateway.add_event("ALARM", FAULT_EQUIPMENT[fault_type],
-                               f"[시뮬] 고장 주입: {fault_type} (강도 {sim_fault.severity:.2f})")
+                               f"[시뮬] {what}: {fault_type} (강도 {sim_fault.severity:.2f}{ramp})")
         return ev
 
     def clear_fault(self, fault_id: int) -> FaultInjectionEvent | None:

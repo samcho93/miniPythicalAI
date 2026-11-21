@@ -69,7 +69,8 @@
 ### AI 계층
 | 테이블 | 핵심 컬럼 |
 |---|---|
-| `fault_injection_event` | equipment_id, fault_type, severity, started_at, ended_at — **라벨의 출처** |
+| `fault_injection_event` | equipment_id, fault_type, severity(목표 강도), started_at, ended_at, source(manual/scheduled), ramp_s · start_severity(서서히 열화), resolved_by_mo_id→maintenance_order(정비로 해소) — **라벨의 출처** |
+| `llm_advice` | equipment_id, alert_id→pdm_alert, provider(rules/anthropic), model, status(OK/ERROR/REFUSED), context(JSON 입력), prompt, advice(JSON 권고), raw_response, error, latency_ms, input/output_tokens, requested_by — 정비 권고 기록(재현 · 평가용) |
 | `feature_window` | equipment_id, ts_start, ts_end, features(JSON), cond(JSON), label, fault_event_id→fault_injection_event, n_raw. (equipment_id, ts_start) UQ |
 | `dataset_version` | name(UQ), start_ts, end_ts, equipment_codes, label_rule, n_windows, label_counts |
 | `model_registry` | name+version(UQ), kind(anomaly/classifier), equipment_id, dataset_version_id→dataset_version, feature_names, metrics, threshold, artifact_key, status(CANDIDATE/PRODUCTION/ARCHIVED) |
