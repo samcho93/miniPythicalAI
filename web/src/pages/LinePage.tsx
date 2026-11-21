@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Card, ConfirmDialog, ErrorNote, Field, ToneBadge } from '../components/ui';
 import { del, errorMessage, get, post } from '../lib/api';
 import { fmtNum, fmtTime, label, statusMeta } from '../lib/format';
@@ -7,6 +7,7 @@ import { useAction, useEmbed, useFlag, usePageVisible } from '../lib/hooks';
 import { DEFAULT_LINE_CONFIG, mergeLineConfig } from '../twin/config';
 import { isWebglAvailable, TwinScene, VIEW_PRESETS, type EquipmentLabel } from '../twin/Scene';
 import { equipmentLevel } from '../twin/sceneState';
+import { CAM_H, CAM_W, drawCameraA, drawCameraB } from '../twin/syntheticCamera';
 import type { LineConfig, LineSnapshot, PdmLevel, SensorValue } from '../twin/types';
 import { useLineSnapshots, type ConnStatus } from '../twin/useLineSnapshots';
 
@@ -477,9 +478,37 @@ const DEFAULT_CAMERAS: CameraInfo[] = [
   },
 ];
 
+/** 목 모드 · 정적 데모: 라인 스냅샷으로 그린 합성 카메라 영상. */
+function SyntheticCamera(props: {
+  id: string;
+  snap: LineSnapshot | null;
+  cfg: LineConfig;
+  name: string;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext('2d');
+    if (!ctx || !props.snap) return;
+    if (props.id === 'a') drawCameraA(ctx, props.snap, props.cfg);
+    else drawCameraB(ctx, props.snap);
+  }, [props.id, props.snap, props.cfg]);
+  if (!props.snap) return <span className="pip-empty">영상 대기 중</span>;
+  return (
+    <canvas
+      ref={ref}
+      width={CAM_W}
+      height={CAM_H}
+      role="img"
+      aria-label={`${props.name} 합성 영상`}
+    />
+  );
+}
+
 function CameraPip(props: {
   cam: CameraInfo;
   mock: boolean;
+  snap: LineSnapshot | null;
+  cfg: LineConfig;
   active: boolean;
   onSelect: () => void;
 }) {
@@ -495,8 +524,15 @@ function CameraPip(props: {
         <span>{props.cam.name}</span>
         <span>{props.active ? '◉ 3D 연결' : '○'}</span>
       </span>
-      {props.mock || failed ? (
-        <span className="pip-empty">{props.mock ? '목 모드: 영상 없음' : '영상 연결 끊김'}</span>
+      {props.mock ? (
+        <SyntheticCamera
+          id={props.cam.id}
+          snap={props.snap}
+          cfg={props.cfg}
+          name={props.cam.name}
+        />
+      ) : failed ? (
+        <span className="pip-empty">영상 연결 끊김</span>
       ) : (
         <img
           src={props.cam.stream_url}
@@ -773,6 +809,8 @@ export default function LinePage() {
                   key={cam.id}
                   cam={cam}
                   mock={mock}
+                  snap={snap}
+                  cfg={cfg}
                   active={selected === cam.equipment_code}
                   onSelect={() =>
                     setSelected(selected === cam.equipment_code ? null : cam.equipment_code)

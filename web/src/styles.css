@@ -644,6 +644,7 @@ tbody tr:hover {
   background: rgba(0, 0, 0, 0.7);
 }
 .pip img,
+.pip canvas,
 .pip .pip-empty {
   display: block;
   width: 100%;

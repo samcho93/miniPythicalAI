@@ -150,13 +150,16 @@ async def camera_stream(cid: str, rt: RtDep, fps: float = 5.0) -> StreamingRespo
     period = 1.0 / min(max(fps, 0.5), 15.0)
 
     async def gen() -> AsyncIterator[bytes]:
+        # 경계 줄을 프레임 바로 뒤에 보냅니다. 브라우저는 다음 경계가 와야 프레임을 표시하므로,
+        # 앞에 붙이면 드물게(10초) 갱신되는 카메라 B 가 다음 촬영까지 검게 보입니다.
+        yield b"--frame\r\n"
         last: bytes | None = None
         while True:
             data = rt.gateway.camera_jpeg.get(cid)
             if data is not None and data is not last:
                 last = data
-                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                       + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+                yield (b"Content-Type: image/jpeg\r\nContent-Length: "
+                       + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n--frame\r\n")
             await asyncio.sleep(period)
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
