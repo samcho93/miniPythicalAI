@@ -197,3 +197,33 @@ def test_real_mode_rejects_sim_routes(database: str) -> None:
     app.state.runtime = FakeRuntime()
     with TestClient(app) as client:
         assert client.post("/sim/faults", json={"fault_type": "bearing"}).status_code == 404
+
+
+def test_infeed_conveyor_never_stops_during_box_exchange() -> None:
+    """운전 중 공급 컨베이어는 박스 교체 중에도 멈추지 않고, 만재 박스와 빈 박스가 함께 이동한다."""
+    gw, cleanup = build_gateway(load_line_config(), load_plc_map(), InProcessBus(), Settings())
+    try:
+        dt = 0.05
+        gw.tick(dt)
+        gw.command("start")
+        gw.tick(dt)
+        exchanges, stopped = 0, 0
+        prev_step = gw.tags["BOX_STEP"]
+        for _ in range(int(150 / dt)):
+            gw.tick(dt)
+            t = gw.tags
+            if t["LINE_STATE"] == RUNNING and not t["CONV_RUN"]:
+                stopped += 1
+            if prev_step == 2 and t["BOX_STEP"] == 1:
+                exchanges += 1
+            prev_step = t["BOX_STEP"]
+        snap = gw.snapshot()
+        assert snap.line.state == "RUNNING"
+        assert stopped == 0
+        assert exchanges >= 15  # 150초 ≈ 공작물 85개 ≈ 박스 21개
+        c = snap.line.counters
+        assert c.crates_shipped >= 3
+        assert c.defect <= 0.05 * c.infeed, c  # 교체 중에도 델타가 파지·대기해 미픽이 적음
+    finally:
+        for c in cleanup:
+            c.close() if hasattr(c, "close") else c.stop()

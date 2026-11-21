@@ -525,11 +525,14 @@ function BoxFlow() {
         receive
       />
       {/* 대기 중인 빈 박스(공급부 표현) */}
-      <group position={[b.infeed_pos[0] - 0.01, b.infeed_pos[1], b.stand_z + b.size[2] / 2]}>
-        <Dyn update={(g, s) => void (g.visible = s.stationBox.visible)}>
-          <PackBox filled={0} />
-        </Dyn>
-      </group>
+      <Dyn
+        update={(g, s) => {
+          g.visible = s.infeedBox.visible;
+          g.position.set(...s.infeedBox.pos);
+        }}
+      >
+        <PackBox filled={0} />
+      </Dyn>
       {/* 적재 위치 박스 */}
       <Dyn
         update={(g, s) => {

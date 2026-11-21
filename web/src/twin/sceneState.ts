@@ -14,6 +14,7 @@ export interface SceneState {
   heldPiece: { pos: Vec3; yaw: number } | null;
   delta: DeltaPose & { vacuumOn: boolean };
   stationBox: { visible: boolean; pos: Vec3; slots: Vec3[]; full: boolean };
+  infeedBox: { visible: boolean; pos: Vec3 };
   urPickBox: { visible: boolean; pos: Vec3 };
   ur: UrPose & { safety: LineSnapshot['ur']['safety']; heldBox: Vec3 | null };
   crate: { visible: boolean; pos: Vec3; stack: Vec3[]; full: boolean; shipping: boolean };
@@ -61,6 +62,10 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
         ])
     : [];
 
+  // 빈 박스: 박스 교체(인덱스 이송) 중에는 만재 박스와 박스 간격을 유지한 채 함께 이동
+  const pitch = cfg.box.station_pos[0] - cfg.box.infeed_pos[0];
+  const infeedX = snap.box.station_state === 'LEAVING' ? stationX - pitch : cfg.box.infeed_pos[0];
+
   const ur = urFk(snap.ur.joints, cfg.ur);
   const heldBox: Vec3 | null = snap.ur.holding_box
     ? [ur.tcp[0], ur.tcp[1], ur.tcp[2] - boxH / 2]
@@ -87,6 +92,10 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
       pos: [stationX, stationY, cfg.box.stand_z + boxH / 2],
       slots,
       full: count >= cfg.BOX_CAPACITY,
+    },
+    infeedBox: {
+      visible: true,
+      pos: [infeedX, cfg.box.infeed_pos[1], cfg.box.stand_z + boxH / 2],
     },
     urPickBox: {
       visible: snap.box.ur_pick_present,

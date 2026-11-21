@@ -213,3 +213,28 @@ describe('목(mock) 라인', () => {
     expect(end.line.counters.good).toBeGreaterThan(end.line.counters.defect * 5);
   });
 });
+
+describe('박스 교체', () => {
+  it('공급 컨베이어는 멈추지 않고, 빈 박스가 만재 박스와 함께 이동한다', () => {
+    const line = new MockLine(cfg);
+    const pitch = cfg.box.station_pos[0] - cfg.box.infeed_pos[0];
+    let lastEnc = -1;
+    let exchanges = 0;
+    let prev = 'FILLING';
+    for (let i = 0; i < 20 * 300; i++) {
+      line.step(0.05);
+      const s = line.snapshot();
+      expect(s.conveyor.encoder).toBeGreaterThan(lastEnc); // 매 스텝 벨트가 움직임
+      lastEnc = s.conveyor.encoder;
+      const scene = toSceneState(s, cfg);
+      if (s.box.station_state === 'LEAVING') {
+        expect(scene.infeedBox.pos[0]).toBeCloseTo(scene.stationBox.pos[0] - pitch, 6);
+      }
+      if (prev === 'LEAVING' && s.box.station_state === 'FILLING') exchanges++;
+      prev = s.box.station_state;
+    }
+    const c = line.snapshot().line.counters;
+    expect(exchanges).toBeGreaterThanOrEqual(30);
+    expect(c.defect).toBeLessThanOrEqual(c.infeed * 0.05);
+  });
+});

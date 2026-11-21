@@ -157,7 +157,9 @@ class SimPlc:
         if self._rise("REJECT_SENSOR"):
             put("CNT_DEFECT", get("CNT_DEFECT") + 1)
 
-        # 4) 박스 시퀀스: 0 박스 대기 → 1 적재(0~4) → 2 만재 박스 이송 + 새 박스 도착
+        # 4) 박스 시퀀스: 0 박스 대기 → 1 적재(0~4) → 2 박스 교체(인덱스 이송)
+        #    박스 컨베이어가 한 번 이송하면 만재 박스는 UR 픽 위치로, 대기 중인 빈 박스는
+        #    적재 위치로 동시에 이동합니다. 공급 컨베이어는 교체 중에도 멈추지 않습니다.
         step = get("BOX_STEP")
         box_conv = False
         if step == 0:
@@ -246,9 +248,11 @@ class SimPlc:
         put("SHIP_DRIVE", ship_drive)
 
         # 7) 출력
-        feeding = running and step == 1 and on("BOX_AT_STATION")
-        put("CONV_RUN", feeding)  # 박스가 준비됐을 때만 공급(미픽 방지)
-        put("DELTA_PERMIT", feeding)
+        # 공급 컨베이어·델타 픽은 운전 중이면 항상 동작(박스 교체 중에도 정지하지 않음).
+        # 박스가 없는 동안 델타는 집은 공작물을 들고 대기하고, 배치는 게이트웨이가
+        # BOX_STEP = 1 ∧ BOX_AT_STATION 일 때만 지령합니다.
+        put("CONV_RUN", running)
+        put("DELTA_PERMIT", running)
         put("CAM_LIGHT", running)
         put("VACUUM_ON", on("DELTA_VAC_REQ") and on("AIR_OK"))  # 이상 시에도 파지 유지
         put("VACUUM_BLOW", on("DELTA_BLOW_REQ") and on("AIR_OK"))

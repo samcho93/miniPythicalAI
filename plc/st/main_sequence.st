@@ -73,7 +73,9 @@ IF INFEED_SENSOR AND NOT prevInfeed THEN CNT_INFEED := CNT_INFEED + 1; END_IF;
 IF REJECT_SENSOR AND NOT prevReject THEN CNT_DEFECT := CNT_DEFECT + 1; END_IF;
 prevInfeed := INFEED_SENSOR;  prevReject := REJECT_SENSOR;
 
-(* ---------- 4) 박스 시퀀스 (0 대기, 1 적재, 2 만재 이송) ---------- *)
+(* ---------- 4) 박스 시퀀스 (0 대기, 1 적재, 2 박스 교체) ----------
+   박스 컨베이어 1회 인덱스 이송으로 만재 박스 → UR 픽 위치, 빈 박스 → 적재 위치가 동시에 이동.
+   공급 컨베이어는 교체 중에도 정지하지 않는다. *)
 BOX_CONV_RUN := FALSE;
 CASE BOX_STEP OF
 0:  IF BOX_AT_STATION THEN BOX_COUNT := 0; BOX_STEP := 1; END_IF;
@@ -132,9 +134,9 @@ IF SHIP_STEP = 1 THEN
 END_IF;
 
 (* ---------- 7) 출력 ---------- *)
-feeding := (LINE_STATE = 2) AND (BOX_STEP = 1) AND BOX_AT_STATION;
-CONV_RUN := feeding;              (* 박스가 준비됐을 때만 공급 *)
-DELTA_PERMIT := feeding;
+feeding := (LINE_STATE = 2);
+CONV_RUN := feeding;              (* 운전 중 항상 공급 — 박스 교체 중에도 정지하지 않음 *)
+DELTA_PERMIT := feeding;          (* 박스가 없으면 델타가 파지한 채 대기(배치는 BOX_STEP=1 에서만) *)
 CAM_LIGHT := (LINE_STATE = 2);
 VACUUM_ON := DELTA_VAC_REQ AND AIR_OK;       (* 이상 시에도 파지 유지(낙하 방지) *)
 VACUUM_BLOW := DELTA_BLOW_REQ AND AIR_OK;

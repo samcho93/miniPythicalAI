@@ -41,7 +41,8 @@ export class MockLine {
   private pieces: Workpiece[] = [];
   private counters = { infeed: 0, good: 0, defect: 0, crates_shipped: 0 };
 
-  private deltaState: DeltaStateName = 'IDLE';
+  /** HOLD = 파지한 채 박스 교체를 기다림(스냅샷에는 TO_PLACE 로 표시) */
+  private deltaState: DeltaStateName | 'HOLD' = 'IDLE';
   private deltaPos: Vec3;
   private deltaTimer = 0;
   private deltaFrom: Vec3;
@@ -109,8 +110,14 @@ export class MockLine {
     return { above, place };
   }
 
+  /** 공급 컨베이어는 박스 교체 중에도 멈추지 않습니다(PLC: CONV_RUN = RUNNING). */
   private beltRunning(): boolean {
-    return this.stationState === 'FILLING';
+    return true;
+  }
+
+  /** 박스가 적재 위치에 있고 자리가 남았는지(델타 배치 가능) */
+  private boxReady(): boolean {
+    return this.stationState === 'FILLING' && this.stationCount < this.cfg.BOX_CAPACITY;
   }
 
   /** 시뮬레이션 경과 시간(초) */
@@ -160,7 +167,7 @@ export class MockLine {
     const v = cfg.conveyor.speed_mps;
     const pickZ = cfg.conveyor.belt_z + cfg.workpiece.height;
     const [w0, w1] = cfg.delta.pick_window_x;
-    const begin = (state: DeltaStateName, target: Vec3) => {
+    const begin = (state: DeltaStateName | 'HOLD', target: Vec3) => {
       this.deltaState = state;
       this.deltaTimer = 0;
       this.deltaFrom = [...this.deltaPos];
@@ -170,7 +177,6 @@ export class MockLine {
 
     switch (this.deltaState) {
       case 'IDLE': {
-        if (this.stationState !== 'FILLING' || this.stationCount >= cfg.BOX_CAPACITY) break;
         const lead = v * tm.move_to_pick_s;
         const cand = [...this.pieces]
           .sort((a, b) => b.x - a.x)
@@ -200,6 +206,16 @@ export class MockLine {
             this.pieces = this.pieces.filter((p) => p.id !== target.id);
           }
           this.targetId = null;
+          // 박스 교체 중이면 이동 높이로 들어 올려 대기(HOLD), 박스가 오면 배치
+          begin('HOLD', [this.deltaPos[0], this.deltaPos[1], pickZ + 0.08]);
+        }
+        break;
+      }
+      case 'HOLD': {
+        this.deltaTimer += dt;
+        const a = Math.min(1, this.deltaTimer / 0.08);
+        this.deltaPos = lerp3(this.deltaFrom, this.deltaTarget, a);
+        if (a >= 1 && this.boxReady()) {
           const slot = cfg.box.slots[this.stationCount] ?? [0, 0];
           begin('TO_PLACE', [
             cfg.box.station_pos[0] + slot[0],
@@ -248,8 +264,9 @@ export class MockLine {
     const { cfg } = this;
     const move = cfg.box.move_time_s;
     if (this.stationState === 'FILLING' && this.stationCount >= cfg.BOX_CAPACITY) {
-      if (this.deltaState === 'IDLE' || this.deltaState === 'RETURN') this.stationState = 'FULL';
-    } else if (this.stationState === 'FULL' && !this.urPickPresent && !this.urHolding) {
+      this.stationState = 'FULL';
+    } else if (this.stationState === 'FULL' && !this.urPickPresent) {
+      // 인덱스 이송 1회: 만재 박스 → UR 픽 위치, 빈 박스 → 적재 위치가 함께 이동
       this.stationState = 'LEAVING';
       this.stationTimer = 0;
     } else if (this.stationState === 'LEAVING') {
@@ -258,16 +275,10 @@ export class MockLine {
       this.stationX = lerp(cfg.box.station_pos[0], cfg.box.ur_pick_pos[0], a);
       if (a >= 1) {
         this.urPickPresent = true;
-        this.stationState = 'ARRIVING';
-        this.stationTimer = 0;
+        this.stationState = 'FILLING';
         this.stationCount = 0;
-        this.stationX = cfg.box.infeed_pos[0];
+        this.stationX = cfg.box.station_pos[0];
       }
-    } else if (this.stationState === 'ARRIVING') {
-      this.stationTimer += dt;
-      const a = Math.min(1, this.stationTimer / move);
-      this.stationX = lerp(cfg.box.infeed_pos[0], cfg.box.station_pos[0], a);
-      if (a >= 1) this.stationState = 'FILLING';
     }
   }
 
@@ -403,7 +414,7 @@ export class MockLine {
         state: p.id === this.targetId ? 'TARGETED' : 'TRACKED',
       })),
       delta: {
-        state: this.deltaState,
+        state: this.deltaState === 'HOLD' ? 'TO_PLACE' : this.deltaState,
         x: this.deltaPos[0],
         y: this.deltaPos[1],
         z: this.deltaPos[2],

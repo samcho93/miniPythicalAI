@@ -156,6 +156,8 @@ class SimDelta:
             self.holding = near
             self.picks_ok += 1
             self.state = "HOLDING"
+            # 이동 높이로 들어 올려 대기(박스 교체 중이면 여기서 배치 지령을 기다림)
+            self.motion.push(0.08, [x, y, self._z_travel])
         else:
             sim.plc.set("DELTA_VAC_REQ", False)
             self.picks_failed += 1
@@ -346,17 +348,15 @@ class FactorySim:
             self.pieces = [p for p in self.pieces if p.x < conv["x_end"]]
             reject = True
 
-        if plc.on("BOX_CONV_RUN"):  # 만재 박스 → UR 픽 위치, 이어서 빈 박스 → 적재 위치
-            self._xfer = (self._xfer or 0.0) + dt / (2 * box["move_time_s"])
-            sx, ux, ix = box["station_pos"][0], box["ur_pick_pos"][0], box["infeed_pos"][0]
+        if plc.on("BOX_CONV_RUN"):
+            # 인덱스 이송 1회: 만재 박스(적재 위치 → UR 픽 위치)와 빈 박스(대기 → 적재 위치)가
+            # 함께 이동합니다. station_x 는 만재 박스 위치, 빈 박스는 박스 간격만큼 뒤에 있습니다.
+            self._xfer = (self._xfer or 0.0) + dt / box["move_time_s"]
+            sx, ux = box["station_pos"][0], box["ur_pick_pos"][0]
             self.station_present = False
-            if self._xfer < 0.5:
-                self.station_x = sx + (ux - sx) * self._xfer * 2
-            else:
-                if not self.ur_box_present and self.station_count:
-                    self.ur_box_present, self.station_count = True, 0
-                self.station_x = ix + (sx - ix) * min(1.0, (self._xfer - 0.5) * 2)
+            self.station_x = sx + (ux - sx) * min(1.0, self._xfer)
             if self._xfer >= 1.0:
+                self.ur_box_present, self.station_count = True, 0
                 self._xfer, self.station_x, self.station_present = None, float(sx), True
 
         if plc.on("SHIP_DRIVE"):  # 만재 적재함 출고 → 빈 적재함 정위치

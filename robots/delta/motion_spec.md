@@ -18,7 +18,8 @@
 2. 델타가 IDLE 이고 PLC `DELTA_PERMIT`(M33) ON 이면, 하류 쪽부터 확정 트랙을 검사
 3. 예측 위치 `x = belt_x + 엔코더/분해능 + 속도 × 이동시간(move_to_pick_s)` 이 픽 창(`pick_window_x`) 안이면 `pick` 지령
 4. 파지 중에는 벨트 속도로 추종, 진공 요청 `DELTA_VAC_REQ`(M30) → PLC 가 `VACUUM_ON`(Y2) 출력
-5. `HOLDING` 이 되면 박스 적재 위치에 박스가 있고 `BOX_COUNT` < 4 일 때 `place(BOX_COUNT)`
+5. 파지 후 이동 높이로 올라가 `HOLDING`. 박스 적재 위치에 박스가 있고(`BOX_STEP` = 1) `BOX_COUNT` < 4 일 때
+   `place(BOX_COUNT)`. 박스 교체 중이면 들고 대기합니다(공급 컨베이어는 멈추지 않음).
 6. 배치 후 `DELTA_BLOW_REQ`(M31) 로 진공 파괴, `DELTA_PLACE_DONE`(M32) 펄스 → PLC 가 박스 수량 증가
 
 ## 3. 시간 (가정값, `line.yaml` `delta.timing`)
