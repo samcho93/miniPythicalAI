@@ -220,4 +220,33 @@ export function urIk(target: Vec3, cfg: LineConfig['ur'], seed?: number[]): numb
   return null;
 }
 
+/**
+ * 툴 끝이 p0 → p1 직선을 따라가는 관절각 목록(p0 포함, step 간격, 시간 진행은 smoothstep 분포).
+ * 관절 공간 보간은 툴 끝이 곡선을 그려 적재함 벽 · 쌓인 박스와 부딪히므로 직선으로 나눠 IK 로 풉니다.
+ * 시뮬레이터 SimUr.line_path 와 같은 방식입니다. 풀 수 없는 점이 있으면 null.
+ */
+export function urLinePath(
+  p0: Vec3,
+  p1: Vec3,
+  cfg: LineConfig['ur'],
+  seed: number[],
+  step = 0.012,
+): number[][] | null {
+  const n = Math.max(2, Math.ceil(Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) / step));
+  const out = [seed];
+  let q = seed;
+  for (let k = 1; k <= n; k++) {
+    const a = k / n;
+    const next = urIk(lerp3(p0, p1, a * a * (3 - 2 * a)), cfg, q);
+    if (!next) return null;
+    // 직전 자세에 가까운 해로(2π 감김 방지)
+    q = next.map((v, i) => {
+      const d = v - q[i]!;
+      return q[i]! + d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    });
+    out.push(q);
+  }
+  return out;
+}
+
 export { IDENTITY };

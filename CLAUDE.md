@@ -414,6 +414,8 @@ make lint                 # ruff, mypy, eslint
 - 3D `/line` 은 MPS 실습 작업대 형태(상판 z=0, 아래 유리 캐비닛에 PC · PLC 제어반). UR3 는 ros-industrial `ur_description`
   메시 + URDF(`web/public/models/ur3`, BSD). 관절 체인은 DH 순기구학과 일치(웹 테스트).
 - 작업대 폭 1.55 m(x −0.20~1.35): UR3 는 박스 라인 뒤(1.10, 0.48), 적재함은 UR 뒤편(0.78, 0.55)에서 −X 방향 배출.
+  UR 은 직선 경로(수직 진입 + 테두리 위 수평 이송) · 그리퍼 0.14 m(연장대) · 적재함 높이 0.21 m 로 충돌 회피(`tests/test_ur_collision.py`).
+  박스 컨베이어 앞에 빈 박스 매거진: 인덱스 이송 1회에 박스 3개(매거진 → 대기 → 적재 → UR 픽)가 함께 이동.
   3D 기구물은 `web/src/twin/parts.tsx`(프로파일 · 골판지 · 적재함 · 기어드 모터 · 카메라 · FRL), 정적 부품은 형상 병합으로 드로콜 절감.
 - 예지보전 카메라 용도는 `camera_b.purposes`(벨트 사행 · 흡착 패드 · 벨트 마모 · 모터 열화상).
 - 무작위 유지보수 포인트(`maintenance_sim`): 진행형 열화 자동 발생 → `fault_injection_event`(source=scheduled) → 정비 오더 완료 시 해소.

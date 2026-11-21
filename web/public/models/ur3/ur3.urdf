@@ -101,6 +101,7 @@
   </joint>
   <joint name="tool_joint" type="fixed">
     <parent link="wrist_3_link"/><child link="tool_link"/>
-    <origin xyz="0 0 0.05" rpy="0 0 0"/>
+    <!-- 흡착 그리퍼 끝(연장대 포함, config/line.yaml ur.tool_length 와 같아야 함) -->
+    <origin xyz="0 0 0.14" rpy="0 0 0"/>
   </joint>
 </robot>

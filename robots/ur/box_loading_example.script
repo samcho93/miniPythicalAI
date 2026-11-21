@@ -8,12 +8,14 @@ def box_loading():
   global layer = 0
   global CAPACITY = 5                   # CRATE_CAPACITY (line.yaml)
   global BOX_H = 0.04
+  # TCP = 연장대 포함 흡착 그리퍼 끝 0.14 m (line.yaml ur.tool_length). 손목이 적재함 테두리 위에 머물게 함
+  set_tcp(p[0, 0, 0.140, 0, 0, 0])
 
   # 팬던트 티칭 값으로 교체할 자리표시자
   wp_home        = p[0.000, -0.300, 0.300, 0, 3.1416, 0]
-  wp_above_pick  = p[-0.150, -0.260, 0.320, 0, 3.1416, 0]
+  wp_above_pick  = p[-0.150, -0.260, 0.290, 0, 3.1416, 0]
   wp_pick        = p[-0.150, -0.260, 0.130, 0, 3.1416, 0]
-  wp_above_place = p[0.250, 0.050, 0.320, 0, 3.1416, 0]
+  wp_above_place = p[0.250, 0.050, 0.290, 0, 3.1416, 0]
   place_floor_z  = 0.010
 
   while True:
@@ -28,7 +30,8 @@ def box_loading():
     sleep(0.3)
     movel(wp_above_pick, a=0.5, v=0.2)
 
-    movej(get_inverse_kin(wp_above_place), a=1.0, v=0.8)
+    # 이송은 직선(movel): 관절 이동은 경로가 휘어 박스가 적재함 테두리를 스칠 수 있음
+    movel(wp_above_place, a=0.5, v=0.25)
     wp_place = pose_add(wp_above_place, p[0, 0, 0, 0, 0, 0])
     wp_place[2] = place_floor_z + (layer + 1) * BOX_H
     movel(wp_place, a=0.5, v=0.1)

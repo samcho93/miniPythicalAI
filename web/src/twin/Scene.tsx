@@ -622,9 +622,24 @@ function DeltaRobot() {
 function BoxFlow() {
   const { cfg } = useTwin();
   const b = cfg.box;
-  const x0 = b.infeed_pos[0] - b.size[0] / 2 - 0.03;
+  const pitch = b.station_pos[0] - b.infeed_pos[0];
+  const feedX = b.infeed_pos[0] - pitch; // 빈 박스 매거진 위치(대기 위치 한 칸 앞)
+  const x0 = feedX - b.size[0] / 2 - 0.03;
   const x1 = b.ur_pick_pos[0] + b.size[0] / 2 + 0.03;
   const slots = cfg.box.slots.length;
+  // 벨트 표면 이동 거리: 인덱스 이송 중 박스가 움직인 만큼 누적(박스와 벨트가 함께 움직이게)
+  const beltTravel = useMemo(() => {
+    let acc = 0;
+    let last: number | null = null;
+    return (s: SceneState): number => {
+      const x = s.stationBox.pos[0];
+      if (s.stationBox.leaving && last !== null && x > last) acc += x - last;
+      last = x;
+      return acc;
+    };
+  }, []);
+  const magH = b.stand_z + b.size[2] * 4 + 0.03;
+  const mag = { x: b.size[0] / 2 + 0.008, y: b.size[1] / 2 + 0.008 };
   const stopper: Vec3 = [
     b.station_pos[0] + b.size[0] / 2 + 0.012,
     b.station_pos[1] + b.size[1] / 2 + 0.045,
@@ -639,10 +654,32 @@ function BoxFlow() {
         y={b.station_pos[1]}
         width={b.size[1] + 0.02}
         top={b.stand_z}
+        travel={beltTravel}
         motorAt="start"
         motorSide={1}
         motorScale={0.8}
       />
+      {/* 빈 박스 매거진: 모서리 가이드 4개 + 위에 쌓인 빈 박스(맨 아래 박스가 이송 때 빠져나감) */}
+      {[-1, 1].flatMap((i) =>
+        [-1, 1].map((j) => (
+          <Profile
+            key={`${i}${j}`}
+            size={[0.016, 0.016, magH - b.stand_z]}
+            position={[feedX + i * mag.x, b.station_pos[1] + j * mag.y, (magH + b.stand_z) / 2]}
+          />
+        )),
+      )}
+      {[1, 2, 3].map((k) => (
+        <group
+          key={k}
+          position={[feedX, b.station_pos[1], b.stand_z + b.size[2] * (k + 0.5) + 0.002 * k]}
+        >
+          <CardboardShell size={b.size} />
+        </group>
+      ))}
+      <Dyn update={(g, s) => g.position.set(...s.feedBox.pos)}>
+        <PackBox filled={0} />
+      </Dyn>
       {/* 적재 위치 스토퍼(공압 실린더) */}
       <group position={stopper}>
         <mesh castShadow>
@@ -746,33 +783,45 @@ function loadRosDae(
 function UrGripper() {
   const { cfg } = useTwin();
   const L = cfg.ur.tool_length;
+  const plateZ = L - 0.046; // 흡착 브래킷 위치(컵 끝 = L)
+  const ext = Math.max(plateZ - 0.016, 0.001); // 연장대 길이
   return (
     <group>
+      {/* 툴 플랜지 어댑터 */}
       <mesh position={[0, 0, 0.006]} rotation={[Math.PI / 2, 0, 0]} castShadow>
         <cylinderGeometry args={[0.02, 0.02, 0.012, 24]} />
         <meshStandardMaterial color="#2b3036" metalness={0.6} roughness={0.35} />
       </mesh>
-      <mesh position={[0, 0, 0.016]} castShadow>
+      {/* 연장대(손목이 적재함 테두리 위에 머물도록) + 진공 호스 */}
+      <mesh position={[0, 0, 0.012 + ext / 2]} castShadow>
+        <boxGeometry args={[0.026, 0.026, ext]} />
+        <meshStandardMaterial color="#d3d8dc" metalness={0.75} roughness={0.3} />
+      </mesh>
+      <mesh position={[0, 0.017, 0.012 + ext / 2]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.0035, 0.0035, ext, 8]} />
+        <meshStandardMaterial color="#2a83d6" roughness={0.5} />
+      </mesh>
+      <mesh position={[0, 0, plateZ]} castShadow>
         <boxGeometry args={[0.1, 0.032, 0.008]} />
         <meshStandardMaterial color="#d3d8dc" metalness={0.7} roughness={0.3} />
       </mesh>
-      <mesh position={[0, 0.02, 0.012]}>
+      <mesh position={[0, 0.022, plateZ - 0.004]}>
         <boxGeometry args={[0.026, 0.012, 0.014]} />
         <meshStandardMaterial color="#2a83d6" roughness={0.45} />
       </mesh>
       {[-0.035, 0.035].map((x) => (
-        <group key={x} position={[x, 0, 0]}>
-          <mesh position={[0, 0, 0.026]} rotation={[Math.PI / 2, 0, 0]}>
+        <group key={x} position={[x, 0, plateZ]}>
+          <mesh position={[0, 0, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
             <cylinderGeometry args={[0.004, 0.004, 0.012, 10]} />
             <meshStandardMaterial color="#c9ced3" metalness={0.85} roughness={0.25} />
           </mesh>
-          {[0.035, 0.041].map((z) => (
+          {[0.019, 0.025].map((z) => (
             <mesh key={z} position={[0, 0, z]} rotation={[Math.PI / 2, 0, 0]}>
               <cylinderGeometry args={[0.009, 0.007, 0.005, 16]} />
               <meshStandardMaterial color="#2a2d31" roughness={0.85} />
             </mesh>
           ))}
-          <mesh position={[0, 0, L - 0.003]} rotation={[Math.PI / 2, 0, 0]}>
+          <mesh position={[0, 0, 0.043]} rotation={[Math.PI / 2, 0, 0]}>
             <cylinderGeometry args={[0.013, 0.008, 0.006, 18]} />
             <meshStandardMaterial color="#17191c" roughness={0.9} />
           </mesh>
@@ -1000,10 +1049,12 @@ function CrateArea() {
   const hi = Math.max(c.pos[0], c.ship_to[0]) + c.size[0] / 2 + 0.03;
   const dir = Math.sign(c.ship_to[0] - c.pos[0]) || 1;
   const fullRef = useRef<HTMLDivElement>(null);
+  // 적재함 바닥판(두께 5 mm) 윗면 = floor_z → 박스 적층 높이와 UR 적재 높이가 일치
+  const crateBottom = c.floor_z - 0.005;
   return (
     <group>
       {/* 출고 롤러 컨베이어 */}
-      <RollerConveyor from={lo} to={hi} y={c.pos[1]} width={c.size[1] + 0.02} top={0.008} />
+      <RollerConveyor from={lo} to={hi} y={c.pos[1]} width={c.size[1] + 0.02} top={crateBottom} />
       {/* 출고 끝 스토퍼 + 만재 감지 센서(X10) */}
       <mesh
         position={[dir > 0 ? hi - 0.005 : lo + 0.005, c.pos[1], 0.03]}
@@ -1019,7 +1070,7 @@ function CrateArea() {
       <Dyn
         update={(g, s) => {
           g.visible = s.crate.visible;
-          g.position.set(s.crate.pos[0], s.crate.pos[1], c.size[2] / 2 + 0.008);
+          g.position.set(s.crate.pos[0], s.crate.pos[1], crateBottom + c.size[2] / 2);
         }}
       >
         <PlasticCrate size={c.size} />
@@ -1030,7 +1081,7 @@ function CrateArea() {
           update={(g, s) => {
             const p = s.crate.stack[i];
             g.visible = s.crate.visible && !!p;
-            if (p) g.position.set(p[0], p[1], p[2] + 0.008);
+            if (p) g.position.set(p[0], p[1], p[2]);
           }}
         >
           <PackBox filled={slots} />
@@ -1201,7 +1252,7 @@ export function equipmentZones(cfg: LineConfig): Zone[] {
   ];
 }
 
-const AIR_POS: Vec3 = [0.2, 0.36, 0.09];
+const AIR_POS: Vec3 = [0.05, 0.45, 0.09];
 
 function AirUnit({ selected }: { selected: boolean }) {
   return (

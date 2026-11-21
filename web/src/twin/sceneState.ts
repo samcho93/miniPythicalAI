@@ -13,8 +13,11 @@ export interface SceneState {
   pieces: PieceState[];
   heldPiece: { pos: Vec3; yaw: number } | null;
   delta: DeltaPose & { vacuumOn: boolean };
-  stationBox: { visible: boolean; pos: Vec3; slots: Vec3[]; full: boolean };
+  /** leaving = 인덱스 이송 중(박스 컨베이어 구동) */
+  stationBox: { visible: boolean; pos: Vec3; slots: Vec3[]; full: boolean; leaving: boolean };
   infeedBox: { visible: boolean; pos: Vec3 };
+  /** 빈 박스 매거진 맨 아래 박스: 인덱스 이송 때 컨베이어로 나와 대기 위치로 이동 */
+  feedBox: { pos: Vec3 };
   /** 라인 상태·램프·카운터(조작반 · HMI · PLC 표시등용) */
   line: LineSnapshot['line'];
   urPickBox: { visible: boolean; pos: Vec3 };
@@ -70,7 +73,10 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
 
   // 빈 박스: 박스 교체(인덱스 이송) 중에는 만재 박스와 박스 간격을 유지한 채 함께 이동
   const pitch = cfg.box.station_pos[0] - cfg.box.infeed_pos[0];
-  const infeedX = snap.box.station_state === 'LEAVING' ? stationX - pitch : cfg.box.infeed_pos[0];
+  const leaving = snap.box.station_state === 'LEAVING';
+  const infeedX = leaving ? stationX - pitch : cfg.box.infeed_pos[0];
+  // 매거진(대기 위치 한 칸 앞)에서 새 빈 박스가 같은 간격으로 함께 나옵니다.
+  const feedX = leaving ? stationX - 2 * pitch : cfg.box.infeed_pos[0] - pitch;
 
   const ur = urFk(snap.ur.joints, cfg.ur);
   const heldBox: Vec3 | null = snap.ur.holding_box
@@ -98,7 +104,9 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
       pos: [stationX, stationY, cfg.box.stand_z + boxH / 2],
       slots,
       full: count >= cfg.BOX_CAPACITY,
+      leaving,
     },
+    feedBox: { pos: [feedX, cfg.box.infeed_pos[1], cfg.box.stand_z + boxH / 2] },
     infeedBox: {
       visible: true,
       pos: [infeedX, cfg.box.infeed_pos[1], cfg.box.stand_z + boxH / 2],

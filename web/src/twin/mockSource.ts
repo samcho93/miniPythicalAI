@@ -1,7 +1,7 @@
 // `?mock=1` 전용: 백엔드 없이 계약(LineSnapshot)과 같은 형태의 스냅샷을 브라우저에서 생성합니다.
 // 공급 → 트래킹 픽 → 박스 4개 → UR 적재 → 적재함 만재 → 출고가 반복됩니다.
 // 3D 화면 검증용 애니메이션이며 실제 라인 로직(PLC)을 대신하지 않습니다.
-import { lerp, lerp3, urIk } from './kinematics';
+import { lerp, lerp3, urIk, urLinePath } from './kinematics';
 import type {
   DeltaStateName,
   LineConfig,
@@ -11,10 +11,10 @@ import type {
   Workpiece,
 } from './types';
 
+/** UR 이동 구간: 관절각 경로(직선 경로를 잘게 나눈 점들, 시간 분포 포함)를 일정 속도로 따라감 */
 interface Segment {
   duration: number;
-  from: number[];
-  to: number[];
+  path: number[][];
   onEnd?: () => void;
 }
 
@@ -67,8 +67,8 @@ export class MockLine {
   private crateTimer = 0;
 
   private readonly home: number[];
-  private readonly pickQ: number[];
-  private readonly pickAboveQ: number[];
+  private readonly ur: { home: Vec3; abovePick: Vec3; pick: Vec3; abovePlace: Vec3 };
+  private readonly urPaths = new Map<string, number[][]>();
 
   /** 공급 위치·각도용 난수. seed 를 주면 결정적(같은 seed·같은 스텝이면 같은 상태)입니다. */
   private readonly rand: () => number;
@@ -83,31 +83,76 @@ export class MockLine {
     this.deltaTarget = [...cfg.delta.home];
     this.stationX = cfg.box.station_pos[0];
     this.crateX = cfg.crate.pos[0];
-    const boxTop = cfg.box.stand_z + cfg.box.size[2];
-    const pick: Vec3 = [cfg.box.ur_pick_pos[0], cfg.box.ur_pick_pos[1], boxTop];
-    this.pickAboveQ = urIk([pick[0], pick[1], pick[2] + 0.12], cfg.ur) ?? [...UR_HOME];
-    this.pickQ = urIk(pick, cfg.ur, this.pickAboveQ) ?? this.pickAboveQ;
-    // 대기 자세: 픽 위치와 적재함 사이 위쪽
-    this.home = urIk(
-      [
-        (pick[0] + cfg.crate.pos[0]) / 2,
-        (pick[1] + cfg.crate.pos[1]) / 2,
-        cfg.crate.size[2] + 0.12,
-      ],
-      cfg.ur,
-      this.pickAboveQ,
-    ) ?? [...UR_HOME];
+    const boxH = cfg.box.size[2];
+    const [px, py] = cfg.box.ur_pick_pos;
+    const [cx, cy] = cfg.crate.pos;
+    // 이송 높이: 들고 가는 박스 바닥이 적재함 테두리 + 3 cm 위 (시뮬레이터 ur_clear_z 와 같음)
+    const clearZ = cfg.crate.floor_z + cfg.crate.size[2] + boxH + 0.03;
+    this.ur = {
+      home: [(px + cx) / 2, (py + cy) / 2 - 0.05, clearZ + 0.03],
+      abovePick: [px, py, clearZ],
+      pick: [px, py, cfg.box.stand_z + boxH],
+      abovePlace: [cx, cy, clearZ],
+    };
+    this.home = urIk(this.ur.home, cfg.ur) ?? [...UR_HOME];
     this.urJoints = [...this.home];
   }
 
-  private placeTargets(level: number): { above: number[]; place: number[] } {
-    const { cfg } = this;
-    const z = cfg.crate.floor_z + (level + 1) * cfg.box.size[2];
-    const above =
-      urIk([cfg.crate.pos[0], cfg.crate.pos[1], cfg.crate.size[2] + 0.1], cfg.ur, this.home) ??
-      this.home;
-    const place = urIk([cfg.crate.pos[0], cfg.crate.pos[1], z], cfg.ur, above) ?? above;
-    return { above, place };
+  /** 직선 경로(캐시). IK 가 실패하면 관절 공간 직선으로 대체 */
+  private line(key: string, p0: Vec3, p1: Vec3, seed: number[]): number[][] {
+    let path = this.urPaths.get(key);
+    if (!path) {
+      const target = urIk(p1, this.cfg.ur, seed) ?? seed;
+      path = urLinePath(p0, p1, this.cfg.ur, seed) ?? [seed, target];
+      this.urPaths.set(key, path);
+    }
+    return path;
+  }
+
+  /** 한 단 적재 사이클의 구간들(픽 → 들어 올림 → 테두리 위 수평 이송 → 수직 하강 → 놓기 → 복귀) */
+  private urCycle(level: number): Segment[] {
+    const { cfg, ur } = this;
+    const c = cfg.ur.cycle;
+    const place: Vec3 = [
+      ur.abovePlace[0],
+      ur.abovePlace[1],
+      cfg.crate.floor_z + (level + 1) * cfg.box.size[2],
+    ];
+    const last = (p: number[][]) => p[p.length - 1]!;
+    const toPick = this.line('h-ap', ur.home, ur.abovePick, this.home);
+    const down = this.line('ap-p', ur.abovePick, ur.pick, last(toPick));
+    const up = this.line('p-ap', ur.pick, ur.abovePick, last(down));
+    const transfer = this.line('ap-ac', ur.abovePick, ur.abovePlace, last(up));
+    const lower = this.line(`ac-c${level}`, ur.abovePlace, place, last(transfer));
+    const raise = this.line(`c${level}-ac`, place, ur.abovePlace, last(lower));
+    const back = this.line('ac-h', ur.abovePlace, ur.home, last(raise));
+    const hold = (q: number[]) => [q, q];
+    return [
+      { duration: c.approach_s * 0.6, path: toPick },
+      { duration: c.approach_s * 0.4, path: down },
+      {
+        duration: c.grip_s,
+        path: hold(last(down)),
+        onEnd: () => {
+          this.urHolding = true;
+          this.urPickPresent = false;
+        },
+      },
+      { duration: c.transfer_s * 0.25, path: up },
+      { duration: c.transfer_s * 0.45, path: transfer },
+      { duration: c.transfer_s * 0.3, path: lower },
+      {
+        duration: c.release_s,
+        path: hold(last(lower)),
+        onEnd: () => {
+          this.urHolding = false;
+          this.crateCount++;
+          this.crateState = this.crateCount >= cfg.CRATE_CAPACITY ? 'FULL' : 'LOADING';
+        },
+      },
+      { duration: c.return_s * 0.4, path: raise },
+      { duration: c.return_s * 0.6, path: back },
+    ];
   }
 
   /** 공급 컨베이어는 박스 교체 중에도 멈추지 않습니다(PLC: CONV_RUN = RUNNING). */
@@ -284,48 +329,21 @@ export class MockLine {
 
   private stepUr(dt: number): void {
     const { cfg } = this;
-    const c = cfg.ur.cycle;
     const idle = this.urSegments.length === 0;
     const crateReady = this.crateState === 'EMPTY' || this.crateState === 'LOADING';
     if (idle && this.urPickPresent && crateReady && this.crateCount < cfg.CRATE_CAPACITY) {
-      const { above, place } = this.placeTargets(this.crateCount);
-      const seg = (
-        duration: number,
-        from: number[],
-        to: number[],
-        onEnd?: () => void,
-      ): Segment => ({
-        duration,
-        from,
-        to,
-        onEnd,
-      });
-      this.urSegments = [
-        seg(c.approach_s * 0.6, this.home, this.pickAboveQ),
-        seg(c.approach_s * 0.4, this.pickAboveQ, this.pickQ),
-        seg(c.grip_s, this.pickQ, this.pickQ, () => {
-          this.urHolding = true;
-          this.urPickPresent = false;
-        }),
-        seg(c.transfer_s * 0.25, this.pickQ, this.pickAboveQ),
-        seg(c.transfer_s * 0.45, this.pickAboveQ, above),
-        seg(c.transfer_s * 0.3, above, place),
-        seg(c.release_s, place, place, () => {
-          this.urHolding = false;
-          this.crateCount++;
-          this.crateState = this.crateCount >= cfg.CRATE_CAPACITY ? 'FULL' : 'LOADING';
-        }),
-        seg(c.return_s * 0.4, place, above),
-        seg(c.return_s * 0.6, above, this.home),
-      ];
+      this.urSegments = this.urCycle(this.crateCount);
       this.urSegT = 0;
     }
     const cur = this.urSegments[0];
     if (!cur) return;
     this.urSegT += dt;
     const a = Math.min(1, this.urSegT / cur.duration);
-    const s = a * a * (3 - 2 * a);
-    this.urJoints = cur.from.map((q, i) => lerp(q, cur.to[i] ?? q, s));
+    const f = a * (cur.path.length - 1);
+    const i = Math.min(Math.floor(f), cur.path.length - 2);
+    const q0 = cur.path[i]!;
+    const q1 = cur.path[i + 1]!;
+    this.urJoints = q0.map((q, j) => lerp(q, q1[j] ?? q, f - i));
     if (a >= 1) {
       cur.onEnd?.();
       this.urSegments.shift();

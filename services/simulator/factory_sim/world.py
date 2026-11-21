@@ -32,7 +32,7 @@ class Motion:
 
     def __init__(self, start: Vec) -> None:
         self.pos: Vec = np.array(start, dtype=float)
-        self._queue: deque[tuple[float, Vec, str]] = deque()
+        self._queue: deque[tuple[float, Vec, str, bool]] = deque()
         self._from: Vec = self.pos.copy()
         self._elapsed = -1.0
 
@@ -40,8 +40,11 @@ class Motion:
     def busy(self) -> bool:
         return bool(self._queue)
 
-    def push(self, duration: float, target: Vec | list[float], tag: str = "") -> None:
-        self._queue.append((max(duration, 1e-3), np.array(target, dtype=float), tag))
+    def push(
+        self, duration: float, target: Vec | list[float], tag: str = "", ease: bool = True
+    ) -> None:
+        """ease=False 는 선형 보간(직선 경로를 잘게 나눈 구간을 끊김 없이 잇는 데 사용)."""
+        self._queue.append((max(duration, 1e-3), np.array(target, dtype=float), tag, ease))
 
     def clear(self) -> None:
         self._queue.clear()
@@ -50,14 +53,14 @@ class Motion:
     def step(self, dt: float) -> list[str]:
         done: list[str] = []
         while dt > 1e-12 and self._queue:
-            duration, target, tag = self._queue[0]
+            duration, target, tag, ease = self._queue[0]
             if self._elapsed < 0:
                 self._from, self._elapsed = self.pos.copy(), 0.0
             use = min(dt, duration - self._elapsed)
             self._elapsed += use
             dt -= use
             a = self._elapsed / duration
-            self.pos = self._from + (target - self._from) * (a * a * (3 - 2 * a))
+            self.pos = self._from + (target - self._from) * (a * a * (3 - 2 * a) if ease else a)
             if self._elapsed >= duration - 1e-9:
                 self.pos = target.copy()
                 self._queue.popleft()
@@ -173,8 +176,29 @@ class SimDelta:
         self._return()
 
 
+def ur_clear_z(cfg: LineConfig) -> float:
+    """들고 가는 박스 바닥이 적재함 테두리(+여유 3 cm)를 넘는 툴 끝 높이."""
+    box_h = float(cfg["box"]["size"][2])
+    crate = cfg["crate"]
+    return float(crate["floor_z"]) + float(crate["size"][2]) + box_h + 0.03
+
+
+# UR 직선 경로 캐시(설정이 같으면 FactorySim 을 여러 번 만들어도 IK 를 다시 풀지 않음)
+_UR_PATH_CACHE: dict[str, list[Vec]] = {}
+UR_PATH_STEP_M = 0.012  # 직선 경로를 나누는 간격
+
+
+def _smooth(a: float) -> float:
+    return a * a * (3 - 2 * a)
+
+
 class SimUr:
-    """UR3: PLC 의 UR_START 를 받아 만재 박스를 적재함에 싣고 UR_DONE 을 올립니다."""
+    """UR3: PLC 의 UR_START 를 받아 만재 박스를 적재함에 싣고 UR_DONE 을 올립니다.
+
+    충돌 회피: 관절 공간 보간은 툴 끝이 곡선을 그려 박스가 적재함 벽 · 쌓인 박스를 스치므로,
+    모든 이동을 직교 좌표 직선(수직 진입/이탈 + 적재함 테두리 위 수평 이송)으로 나눠 IK 로 풉니다.
+    UR 손목(툴 축에서 0.11 m 옆)이 적재함 안으로 들어가지 않도록 그리퍼는 연장대 포함 tool_length 를 씁니다.
+    """
 
     def __init__(self, sim: "FactorySim") -> None:
         self.sim = sim
@@ -184,30 +208,51 @@ class SimUr:
         box_h = box["size"][2]
         px, py = box["ur_pick_pos"]
         cx, cy = crate["pos"]
-        pick_z = box["stand_z"] + box_h
-        clear_z = crate["size"][2] + box_h + 0.04  # 적재함 벽을 넘는 높이
-        home = np.array([(px + cx) / 2, (py + cy) / 2 - 0.05, clear_z + 0.03])
-
-        def solve(pos: list[float], seed: Vec | None) -> Vec:
-            q = self.kin.ik(np.array(pos), seed=seed)
-            if seed is not None:  # 직전 자세에서 가까운 해(2π 감김 방지)
-                q = seed + (q - seed + math.pi) % (2 * math.pi) - math.pi
-            return np.asarray(q)
-
-        self.q_home = solve(home.tolist(), None)
-        self.q_above_pick = solve([px, py, clear_z], self.q_home)
-        self.q_pick = solve([px, py, pick_z], self.q_above_pick)
-        self.q_above_place = solve([cx, cy, clear_z], self.q_home)
-        self.q_place = [
-            solve([cx, cy, crate["floor_z"] + (n + 1) * box_h], self.q_above_place)
+        self.p_pick = np.array([px, py, box["stand_z"] + box_h])
+        self.clear_z = ur_clear_z(sim.cfg)
+        self.p_above_pick = np.array([px, py, self.clear_z])
+        self.p_above_place = np.array([cx, cy, self.clear_z])
+        self.p_home = np.array([(px + cx) / 2, (py + cy) / 2 - 0.05, self.clear_z + 0.03])
+        self.p_place = [
+            np.array([cx, cy, crate["floor_z"] + (n + 1) * box_h])
             for n in range(sim.cfg.crate_capacity)
         ]
+        self._key = repr((cfg["base"], cfg.get("base_yaw_deg"), cfg["dh"], cfg.get("tool_length"),
+                          box, crate, sim.cfg.crate_capacity))
+        self.q_home = self._solve(self.p_home, None)
         self.motion = Motion(self.q_home)
         self.busy = False
         self.done = False
         self.holding_box = False
         self.program_state = "PLAYING"
         self.velocity: Vec = np.zeros(6)
+
+    def _solve(self, pos: Vec, seed: Vec | None) -> Vec:
+        q = self.kin.ik(np.asarray(pos, dtype=float), seed=seed)
+        if seed is not None:  # 직전 자세에서 가까운 해(2π 감김 방지)
+            q = seed + (q - seed + math.pi) % (2 * math.pi) - math.pi
+        return np.asarray(q)
+
+    def line_path(self, p0: Vec, p1: Vec, seed: Vec) -> list[Vec]:
+        """p0 → p1 직선을 일정 간격으로 나눈 관절각 목록(첫 점 제외). 시간 진행은 부드럽게(smoothstep)."""
+        key = f"{self._key}|{p0.round(5).tolist()}|{p1.round(5).tolist()}"
+        hit = _UR_PATH_CACHE.get(key)
+        if hit is not None:
+            return hit
+        n = max(2, math.ceil(float(np.linalg.norm(p1 - p0)) / UR_PATH_STEP_M))
+        out: list[Vec] = []
+        q = seed
+        for k in range(1, n + 1):
+            q = self._solve(p0 + (p1 - p0) * _smooth(k / n), q)
+            out.append(q)
+        _UR_PATH_CACHE[key] = out
+        return out
+
+    def _move(self, duration: float, p0: Vec, p1: Vec, seed: Vec, tag: str = "") -> Vec:
+        path = self.line_path(p0, p1, seed)
+        for i, q in enumerate(path):
+            self.motion.push(duration / len(path), q, tag if i == len(path) - 1 else "", ease=False)
+        return path[-1]
 
     def frozen(self) -> bool:
         io = self.sim.io
@@ -226,7 +271,7 @@ class SimUr:
             if self.done and not start:
                 self.done = False
             elif start and not self.done and sim.ur_box_present:
-                self._begin(min(sim.crate_count, len(self.q_place) - 1))
+                self._begin(min(sim.crate_count, len(self.p_place) - 1))
             return
         before = self.motion.pos.copy()
         for tag in self.motion.step(dt):
@@ -241,15 +286,16 @@ class SimUr:
 
     def _begin(self, level: int) -> None:
         c, m = self.cycle, self.motion
-        m.push(c["approach_s"] * 0.6, self.q_above_pick)
-        m.push(c["approach_s"] * 0.4, self.q_pick)
-        m.push(c["grip_s"], self.q_pick, "gripped")
-        m.push(0.4, self.q_above_pick)
-        m.push(c["transfer_s"], self.q_above_place)
-        m.push(0.5, self.q_place[level])
-        m.push(c["release_s"], self.q_place[level], "released")
-        m.push(0.4, self.q_above_place)
-        m.push(c["return_s"], self.q_home, "home")
+        place = self.p_place[level]
+        q = self._move(c["approach_s"] * 0.6, self.p_home, self.p_above_pick, self.q_home)
+        q = self._move(c["approach_s"] * 0.4, self.p_above_pick, self.p_pick, q)
+        m.push(c["grip_s"], q, "gripped")
+        q = self._move(0.4, self.p_pick, self.p_above_pick, q)
+        q = self._move(c["transfer_s"], self.p_above_pick, self.p_above_place, q)
+        q = self._move(0.5, self.p_above_place, place, q)
+        m.push(c["release_s"], q, "released")
+        q = self._move(0.4, place, self.p_above_place, q)
+        self._move(c["return_s"], self.p_above_place, self.p_home, q, "home")
         self.busy = True
 
     def joint_currents(self) -> list[float]:

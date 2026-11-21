@@ -202,7 +202,20 @@ describe('목(mock) 라인', () => {
       expect(s.crate.count).toBeLessThanOrEqual(cfg.CRATE_CAPACITY);
       const scene = toSceneState(s, cfg);
       expect(scene.delta.reachable).toBe(true);
-      if (scene.ur.heldBox) expect(scene.ur.heldBox[2]).toBeGreaterThan(0);
+      const held = scene.ur.heldBox;
+      if (held) {
+        expect(held[2]).toBeGreaterThan(0);
+        // 적재함 충돌 회피: 박스가 적재함 테두리보다 낮으면 적재함 안쪽(벽 사이)에 수직으로 들어가 있어야 함
+        const [cx, cy] = cfg.crate.pos;
+        const [bx, by, bh] = cfg.box.size;
+        const rim = cfg.crate.floor_z - 0.005 + cfg.crate.size[2];
+        const nearX = Math.abs(held[0] - cx) < cfg.crate.size[0] / 2 + bx / 2;
+        const nearY = Math.abs(held[1] - cy) < cfg.crate.size[1] / 2 + by / 2;
+        if (nearX && nearY && held[2] - bh / 2 < rim) {
+          expect(Math.abs(held[0] - cx)).toBeLessThan(2e-3);
+          expect(Math.abs(held[1] - cy)).toBeLessThan(2e-3);
+        }
+      }
     }
     const end = line.snapshot();
     expect(maxBox).toBe(cfg.BOX_CAPACITY);
@@ -229,6 +242,10 @@ describe('박스 교체', () => {
       const scene = toSceneState(s, cfg);
       if (s.box.station_state === 'LEAVING') {
         expect(scene.infeedBox.pos[0]).toBeCloseTo(scene.stationBox.pos[0] - pitch, 6);
+        // 매거진의 새 빈 박스도 같은 간격으로 함께 나옴
+        expect(scene.feedBox.pos[0]).toBeCloseTo(scene.stationBox.pos[0] - 2 * pitch, 6);
+      } else {
+        expect(scene.feedBox.pos[0]).toBeCloseTo(cfg.box.infeed_pos[0] - pitch, 6);
       }
       if (prev === 'LEAVING' && s.box.station_state === 'FILLING') exchanges++;
       prev = s.box.station_state;
