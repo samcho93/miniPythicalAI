@@ -9,6 +9,7 @@ import numpy as np
 
 from factory_ai.features import wave_to_bytes
 from factory_common.bus import EventBus
+from factory_common.cells import eq_code
 from factory_common.db import session_factory
 from factory_common.equipment import ensure_equipment
 from factory_common.models import (
@@ -28,8 +29,9 @@ def _ts(value: str) -> datetime:
 
 
 class Recorder:
-    def __init__(self, bus: EventBus, store: ObjectStore, line_id: str) -> None:
+    def __init__(self, bus: EventBus, store: ObjectStore, line_id: str, cell: int = 1) -> None:
         self.store, self.line_id = store, line_id
+        self.cam_a, self.cam_b = eq_code("CAMA", cell), eq_code("CAMB", cell)
         self._lock = threading.Lock()
         self._rows: list[Any] = []
         self._images: list[tuple[dict[str, Any], int]] = []
@@ -79,7 +81,7 @@ class Recorder:
 
     def _detection(self, _topic: str, p: dict[str, Any]) -> None:
         self._add(VisionDetection(
-            ts=_ts(p["ts"]), track_id=p["track_id"], equipment_id=self.eq["CAM-A"],
+            ts=_ts(p["ts"]), track_id=p["track_id"], equipment_id=self.eq[self.cam_a],
             line_id=self.line_id, x=p["x"], y=p["y"], theta_deg=p["theta_deg"],
             length=p["length"], width=p["width"], confidence=p["confidence"],
             encoder=p["encoder"], status=p["status"],
@@ -102,9 +104,9 @@ class Recorder:
                 ts = _ts(p["ts"])
                 asset_id = None
                 if p.get("jpeg_b64"):
-                    key = f"images/{p['target']}/{ts:%Y%m%d}/{ts:%H%M%S%f}.jpg"
+                    key = f"images/{self.line_id}/{p['target']}/{ts:%Y%m%d}/{ts:%H%M%S%f}.jpg"
                     self.store.put(key, base64.b64decode(p["jpeg_b64"]))
-                    asset = ImageAsset(ts=ts, equipment_id=self.eq["CAM-B"], target=p["target"],
+                    asset = ImageAsset(ts=ts, equipment_id=self.eq[self.cam_b], target=p["target"],
                                        object_key=key)
                     db.add(asset)
                     db.flush()

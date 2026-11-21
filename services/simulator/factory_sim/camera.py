@@ -65,8 +65,12 @@ def _rect_points(cx: float, cy: float, length: float, width: float, theta: float
 def render_camera_a(
     cam: dict[str, Any], piece_cfg: dict[str, Any], pieces: list[tuple[float, float, float]],
     light_on: bool, rng: np.random.Generator, belt_travel_m: float = 0.0,
+    color_bgr: tuple[int, int, int] | None = None,
 ) -> Image:
-    """벨트 위 공작물(x, y, theta_deg)을 그린 그레이스케일 프레임."""
+    """벨트 위 공작물(x, y, theta_deg)을 그린 프레임.
+
+    color_bgr 가 없으면 그레이스케일(흰 공작물), 있으면 컬러(BGR) 프레임 — 색상 제품 생산용.
+    """
     w, h = cam["image_size"]
     x0, y0, s = world_to_pixel_scale(cam)
     light = 1.0 if light_on else 0.38
@@ -99,8 +103,15 @@ def render_camera_a(
     img = _f32(img * (1.0 - np.clip(body, 0, 1)) + face)
     img += 22.0 * edge * (body > 0.5)  # 모서리 반사
 
-    # 3) 조명 · 렌즈: 주변 감광, 초점 흐림, 센서 잡음, 양자화
-    img *= _vignette(h, w, 0.22) * light
+    # 3) 컬러 카메라: 벨트(무채색)는 그대로, 공작물 면만 제품 색으로 물들임(흰색 = 원래 밝기)
+    if color_bgr is not None:
+        tint = np.asarray(color_bgr, np.float32) / 255.0
+        mask = np.clip(body, 0, 1)[..., None]
+        img = _f32(img[..., None] * (1.0 - mask + mask * tint[None, None, :]))
+
+    # 4) 조명 · 렌즈: 주변 감광, 초점 흐림, 센서 잡음, 양자화
+    vig = _vignette(h, w, 0.22)
+    img *= (vig[..., None] if img.ndim == 3 else vig) * light
     img = _f32(cv2.GaussianBlur(img, (0, 0), 0.75))
     img = _sensor_noise(img, rng)
     return np.clip(img, 0, 255).astype(np.uint8)

@@ -62,7 +62,7 @@ def build_gateway(
     adapters = Adapters(
         plc=mc, delta=StubDeltaAdapter(),
         ur=RealUrAdapter(settings.ur_host, str(cfg["ur"]["program_name"])),
-        sensors=PlcSummarySensors(mc.read_all, plc_map),
+        sensors=PlcSummarySensors(mc.read_all, plc_map, int(cfg.get("cell", 1))),
         camera_a=OpenCvCamera(settings.camera_a_index, lambda: mc.read_all()["ENCODER"]),
         camera_b=NoPdmCamera(),
     )

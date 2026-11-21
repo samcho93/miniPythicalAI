@@ -16,13 +16,28 @@ class WorkOrderOut(Orm):
     wo_no: str
     plan_no: str | None
     item_id: int
+    item_code: str | None = None
     target_qty: int
     good_qty: int
     defect_qty: int
     status: str
+    cell_no: int | None = None
+    seq: int = 0
+    priority: int = 3
+    planned_start: datetime | None = None
+    planned_end: datetime | None = None
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+
+class AssignIn(BaseModel):
+    """설비 배정(디스패치): cell_no=None 이면 배정 해제."""
+
+    cell_no: int | None = Field(default=None, ge=1, le=4)
+    seq: int | None = None
+    planned_start: datetime | None = None
+    planned_end: datetime | None = None
 
 
 # --- 실적·LOT ----------------------------------------------------------------

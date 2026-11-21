@@ -28,6 +28,8 @@ export interface Workpiece {
   y: number;
   theta_deg: number;
   state: 'TRACKED' | 'TARGETED';
+  /** 제품 색(cells.COLORS 키), 없으면 흰색 */
+  color?: string | null;
 }
 
 export type DeltaStateName =
@@ -84,10 +86,21 @@ export interface PdmAlertBrief {
   message: string;
 }
 
+export interface ProductInfo {
+  item_code: string;
+  color: string;
+  color_name: string;
+  hex: string;
+}
+
 export interface LineSnapshot {
   ts: string;
   seq: number;
   line_id: string;
+  /** 설비 번호(1~4) */
+  cell_no?: number;
+  product?: ProductInfo | null;
+  work_order_no?: string | null;
   hw_mode: 'sim' | 'real';
   line: LineStatus;
   conveyor: { running: boolean; speed_mps: number; encoder: number };
@@ -98,6 +111,23 @@ export interface LineSnapshot {
   crate: CrateState;
   sensors: SensorValue[];
   pdm: { level: PdmLevel; equipment_levels: Record<string, PdmLevel>; alerts: PdmAlertBrief[] };
+}
+
+/** 공장 전체(사용 중인 설비 전부) — WS /api/line/ws?all=1 */
+export interface FactorySnapshot {
+  ts: string;
+  cell_count: number;
+  max_cells: number;
+  cells: LineSnapshot[];
+}
+
+export interface CellBrief {
+  cell_no: number;
+  line_id: string;
+  active: boolean;
+  state: LineStateName;
+  product: ProductInfo | null;
+  work_order_no: string | null;
 }
 
 export type Vec2 = [number, number];

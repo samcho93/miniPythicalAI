@@ -8,6 +8,10 @@ import type { LineConfig, Vec3 } from './types';
 export interface TwinCtx {
   cfg: LineConfig;
   sceneRef: RefObject<SceneState | null>;
+  /** 설비 번호(1~4) */
+  cell: number;
+  /** 박스 안 · 델타가 든 공작물 재질 — 생산 색(제품)에 맞춰 매 프레임 갱신 */
+  pieceMat: THREE.MeshStandardMaterial;
 }
 export const Ctx = createContext<TwinCtx | null>(null);
 export const useTwin = (): TwinCtx => {

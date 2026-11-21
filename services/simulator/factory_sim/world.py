@@ -316,6 +316,7 @@ class FactorySim:
         }
         conv, box, crate = cfg["conveyor"], cfg["box"], cfg["crate"]
         self.pieces: list[Piece] = []
+        self.product_color: str | None = None  # 생산 중 제품 색(factory_common.cells.COLORS 키), None = 흰색
         self._next_id = 1
         self.belt_v = 0.0
         self.belt_travel = 0.0

@@ -7,6 +7,11 @@ line_id: line1
 BOX_CAPACITY: 4          # 포장박스당 공작물 수
 CRATE_CAPACITY: 5        # 적재함당 박스 수            [가정값] 12장 8번
 tick_hz: 20              # 시뮬레이터·게이트웨이 주기
+
+cells:                   # 설비(셀) = 작업대 1대(컨베이어 · 델타 · UR3 · 박스 라인 · 적재함 · 카메라 A/B)
+  default_count: 2       # 처음 실행 시 사용할 설비 수(1~4). 화면에서 바꾸면 DB(line_cell)에 저장
+  # 설비 코드는 역할 + 번호(CONV-01 … CONV-04), line_id 는 line1 … line4.
+  # 아래 좌표 · 치수는 모두 설비 1대 기준(셀 로컬)이며, 3D 화면이 설비 수에 따라 자동 배치합니다.
 ideal_cycle_s: 1.75      # 공작물 1개 이상적 사이클(OEE 성능 기준) [가정값]
 
 conveyor:                # [가정값] 12장 6번

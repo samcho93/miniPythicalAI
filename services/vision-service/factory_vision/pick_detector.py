@@ -40,7 +40,8 @@ class PickDetector:
         self.min_contrast = min_contrast
 
     def detect(self, image: Image) -> list[Detection]:
-        gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        # 컬러 영상은 채널 최댓값(HSV 의 V)으로: 어두운 벨트 위 색상 공작물(파랑 · 빨강 등)도 밝게 보임
+        gray = image if image.ndim == 2 else np.asarray(image.max(axis=2), dtype=np.uint8)
         blur = cv2.GaussianBlur(gray, (5, 5), 0)
         lo, hi = np.percentile(blur, (5, 99.5))
         if hi - lo < self.min_contrast:  # 공작물 없음 또는 조명 꺼짐

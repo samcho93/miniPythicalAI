@@ -1,5 +1,7 @@
-"""라인 이벤트 → MES/ERP 연동 (HTTP API 경유, 서비스 경계 유지).
+"""설비(셀) 이벤트 → MES/ERP 연동 (HTTP API 경유, 서비스 경계 유지). 셀마다 하나씩 둡니다.
 
+- 작업오더 디스패치: 이 설비에 배정된 대기 작업오더를 순서(seq)대로 시작하고, 없으면 미배정 작업오더를
+  가져와 시작합니다(자동 배정). 시작한 작업오더의 품목(색)을 설비에 알려 공급 색을 바꿉니다.
 - CRATE_SHIPPED: MES 실적(적재함 LOT + 박스 LOT) → 공작물 LOT 계보 → (자동 출고 설정 시) ERP 출고 확정
 - STATE: MES 설비 상태 기록, ERROR 진입/해제 시 MES 알람 발생/해제
 - PDM 알람: MES 정비 오더 생성(source=PDM_ALERT)
@@ -12,11 +14,13 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from factory_common.cells import ROLES, eq_code, piece_code
 from factory_common.lineconfig import LineConfig
 
 ACTOR = {"X-Actor": "line-gateway"}
 LINE_TO_EQUIPMENT = {"RUNNING": "RUNNING", "PAUSED": "PAUSED", "ERROR": "ERROR",
                      "READY": "IDLE", "IDLE": "IDLE"}
+SYNC_PERIOD_S = 2.0  # 작업오더 확인 주기(시뮬레이션 시각)
 
 
 class HttpLike(Protocol):
@@ -26,16 +30,29 @@ class HttpLike(Protocol):
 
 class MesLink:
     def __init__(self, cfg: LineConfig, peer: HttpLike,
-                 notify: Callable[[str, str, str], None] | None = None) -> None:
+                 notify: Callable[[str, str, str], None] | None = None,
+                 on_product: Callable[[str | None], None] | None = None,
+                 clock: Callable[[], float] | None = None) -> None:
         self.cfg, self.peer = cfg, peer
+        self.cell = int(cfg.get("cell", 1))
+        self.codes: dict[str, str] = dict(cfg.get("equipment") or
+                                          {r: eq_code(r, self.cell) for r in ROLES})
         self.notify = notify or (lambda *_: None)
+        self.on_product = on_product or (lambda _: None)
+        self.clock = clock or (lambda: 0.0)
         self.inbox: queue.Queue[dict[str, Any]] = queue.Queue()
         self.pending: deque[dict[str, Any]] = deque()
         self._defect_reported = 0
         self._active_alarm_id: int | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._next_sync = 0.0
         self.current_work_order: str | None = None
+        self.current_item: str | None = None
+
+    @property
+    def line_code(self) -> str:
+        return self.codes["LINE"]
 
     # --- 입력 -----------------------------------------------------------------
     def on_event(self, _topic: str, ev: dict[str, Any]) -> None:
@@ -48,6 +65,12 @@ class MesLink:
 
     # --- 처리 -----------------------------------------------------------------
     def drain(self) -> None:
+        if self.clock() >= self._next_sync:
+            self._next_sync = self.clock() + SYNC_PERIOD_S
+            try:
+                self.sync_work_order()
+            except Exception as exc:  # 연결 오류: 다음 주기에 다시
+                self.notify("MES", self.line_code, f"작업오더 확인 실패(재시도 예정): {exc}")
         while True:
             try:
                 self.pending.append(self.inbox.get_nowait())
@@ -58,7 +81,7 @@ class MesLink:
             try:
                 ok = self._handle(item)
             except Exception as exc:  # 연결 오류 등: 나중에 재시도
-                self.notify("MES", "LINE-01", f"MES 연동 오류(재시도 예정): {exc}")
+                self.notify("MES", self.line_code, f"MES 연동 오류(재시도 예정): {exc}")
                 ok = False
             if not ok:
                 self.pending.append(item)
@@ -69,7 +92,7 @@ class MesLink:
             while not self._stop.wait(period_s):
                 self.drain()
 
-        self._thread = threading.Thread(target=loop, name="mes-link", daemon=True)
+        self._thread = threading.Thread(target=loop, name=f"mes-link-{self.cell}", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -87,15 +110,53 @@ class MesLink:
             return self._maintenance(item)
         return True
 
+    # --- 작업오더 디스패치 ------------------------------------------------------
+    def sync_work_order(self) -> str | None:
+        """이 설비의 진행 중 작업오더를 확인하고, 없으면 다음 작업오더를 시작합니다."""
+        wo = self._running()
+        if wo is None and self.cfg.get("reporting.auto_start_work_order", True):
+            wo = self._start_next()
+        wo_no = str(wo["wo_no"]) if wo else None
+        item = wo.get("item_code") if wo else None
+        if wo_no != self.current_work_order:
+            self.current_work_order = wo_no
+        if item is not None and item != self.current_item:
+            # 작업오더가 끝나도 설비는 마지막 품목(색) 셋업을 유지합니다(다음 품목이 오면 전환).
+            self.current_item = item
+            self.on_product(item)
+        return wo_no
+
+    def _running(self) -> dict[str, Any] | None:
+        rows = self.peer.get("/api/mes/work-orders",
+                             params={"status": "RUNNING", "cell_no": self.cell}).json()
+        return sorted(rows, key=lambda w: w["id"])[0] if rows else None
+
+    def _start_next(self) -> dict[str, Any] | None:
+        mine = self.peer.get("/api/mes/work-orders",
+                             params={"status": "WAITING", "cell_no": self.cell}).json()
+        free = [] if mine else self.peer.get(
+            "/api/mes/work-orders", params={"status": "WAITING", "unassigned": True}).json()
+        for wo in sorted(mine or free, key=lambda w: (w["seq"], w["priority"], w["id"])):
+            r = self.peer.post(f"/api/mes/work-orders/{wo['id']}/start", headers=ACTOR,
+                               params={"cell_no": self.cell})
+            if r.status_code < 300:  # 다른 설비가 먼저 가져갔으면 409 → 다음 후보
+                self.notify("MES", self.line_code,
+                            f"작업오더 시작: {wo['wo_no']} ({wo.get('item_code')} "
+                            f"{wo['target_qty']}박스) → 설비 #{self.cell}")
+                started: dict[str, Any] = r.json()
+                return started
+        return None
+
+    # --- 이벤트 처리 --------------------------------------------------------------
     def _state(self, ev: dict[str, Any]) -> bool:
         eq_state = LINE_TO_EQUIPMENT.get(ev.get("state", "IDLE"), "IDLE")
-        for code in ("LINE-01", "CONV-01", "DELTA-01", "UR3-01"):
-            self.peer.post(f"/api/mes/equipment/{code}/state", headers=ACTOR,
+        for role in ("LINE", "CONV", "DELTA", "UR3"):
+            self.peer.post(f"/api/mes/equipment/{self.codes[role]}/state", headers=ACTOR,
                            json={"state": eq_state, "reason": ev["message"][:200]})
         if ev.get("state") == "ERROR" and self._active_alarm_id is None:
             r = self.peer.post("/api/mes/alarms", headers=ACTOR, json={
-                "equipment_code": "LINE-01", "code": f"E{ev.get('error_code', 0):03d}",
-                "severity": "CRITICAL", "message": ev.get("error_text") or "라인 이상"})
+                "equipment_code": self.line_code, "code": f"E{ev.get('error_code', 0):03d}",
+                "severity": "CRITICAL", "message": ev.get("error_text") or "설비 이상"})
             if r.status_code < 300:
                 self._active_alarm_id = r.json()["id"]
         elif ev.get("state") != "ERROR" and self._active_alarm_id is not None:
@@ -103,30 +164,19 @@ class MesLink:
             self._active_alarm_id = None
         return True
 
-    def _running_work_order(self) -> str | None:
-        running = self.peer.get("/api/mes/work-orders", params={"status": "RUNNING"}).json()
-        if running:
-            return str(sorted(running, key=lambda w: w["id"])[0]["wo_no"])
-        if not self.cfg.get("reporting.auto_start_work_order", True):
-            return None
-        waiting = self.peer.get("/api/mes/work-orders", params={"status": "WAITING"}).json()
-        if not waiting:
-            return None
-        wo = sorted(waiting, key=lambda w: w["id"])[0]
-        self.peer.post(f"/api/mes/work-orders/{wo['id']}/start", headers=ACTOR)
-        self.notify("MES", "LINE-01", f"작업오더 자동 시작: {wo['wo_no']}")
-        return str(wo["wo_no"])
-
     def _crate(self, ev: dict[str, Any]) -> bool:
         crate = ev["crate"]
-        wo_no = self._running_work_order()
-        self.current_work_order = wo_no
+        wo = self._running()
+        if wo is None and self.cfg.get("reporting.auto_start_work_order", True):
+            wo = self._start_next()  # 보류 중이던 실적: 새 작업오더가 오면 바로 시작해 보고
+        wo_no = str(wo["wo_no"]) if wo else self.current_work_order
         if wo_no is None:
             if not ev.get("_warned"):
                 ev["_warned"] = True
-                self.notify("MES", "LINE-01",
+                self.notify("MES", self.line_code,
                             f"진행 중 작업오더가 없어 {crate['lot_no']} 실적 보고를 보류합니다.")
             return False
+        item = (wo or {}).get("item_code") or self.current_item
         boxes = crate["boxes"]
         r = self.peer.post("/api/mes/results", headers=ACTOR, json={
             "work_order_no": wo_no, "good_qty": len(boxes), "lot_no": crate["lot_no"],
@@ -137,20 +187,23 @@ class MesLink:
             pass  # 재시도 중 이미 반영됨
         elif r.status_code >= 300:
             raise RuntimeError(f"실적 등록 실패 {r.status_code}: {r.text}")
+        piece_item = piece_code(item.rsplit("-", 1)[-1]) if item and item.startswith("FG-BOX4-") \
+            else "WP-RECT"
         for b in boxes:
             for piece in b["pieces"]:
                 self.peer.post("/api/mes/lots", headers=ACTOR, json={
-                    "lot_no": piece, "lot_type": "WORKPIECE", "qty": 1, "item_code": "WP-RECT",
+                    "lot_no": piece, "lot_type": "WORKPIECE", "qty": 1, "item_code": piece_item,
                     "work_order_no": wo_no, "parent_lot_no": b["lot_no"]})
         defects = int(ev.get("defect_total", 0)) - self._defect_reported
         if defects > 0:
             self.peer.post("/api/mes/quality", headers=ACTOR, json={
                 "defect_code": "MISSED_PICK", "qty": defects, "work_order_no": wo_no,
-                "detail": {"source": "REJECT_SENSOR", "unit": "pieces"}})
+                "detail": {"source": "REJECT_SENSOR", "unit": "pieces", "cell_no": self.cell}})
             self._defect_reported += defects
-        self.notify("MES", "LINE-01", f"실적 보고: {crate['lot_no']} → {wo_no}")
+        self.notify("MES", self.line_code, f"실적 보고: {crate['lot_no']} → {wo_no}")
         if self.cfg.get("reporting.auto_ship", True):
             self._ship(wo_no, crate["lot_no"], len(boxes))
+        self._next_sync = 0.0  # 작업오더가 완료됐을 수 있으니 바로 다음 작업 확인
         return True
 
     def _ship(self, wo_no: str, lot_no: str, qty: int) -> None:
@@ -173,7 +226,7 @@ class MesLink:
                 c = self.peer.post(f"/api/erp/shipments/{sh.json()['id']}/confirm",
                                    headers=ACTOR)
                 if c.status_code < 300:
-                    self.notify("MES", "LINE-01",
+                    self.notify("MES", self.line_code,
                                 f"ERP 출고 확정: {sh.json()['shipment_no']} ({ship_qty}박스)")
             return
 

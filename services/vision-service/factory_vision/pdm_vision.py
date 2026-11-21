@@ -75,7 +75,7 @@ class PdmPurpose:
 
     key: str
     label: str
-    equipment_code: str  # 감시 대상 설비
+    role: str  # 감시 대상 설비 역할(factory_common.cells: CONV / DELTA)
     metric: str  # 센서 값 · 특징 이름
     metric_key: str  # vision_pdm_event.metrics 의 키
     unit: str
@@ -84,11 +84,11 @@ class PdmPurpose:
 
 PURPOSES: dict[str, PdmPurpose] = {
     p.key: p for p in (
-        PdmPurpose("belt_tracking", "벨트 사행", "CONV-01", "belt_offset", "belt_offset_mm", "mm"),
-        PdmPurpose("pad_inspection", "흡착 패드 오염", "DELTA-01", "pad_contamination",
+        PdmPurpose("belt_tracking", "벨트 사행", "CONV", "belt_offset", "belt_offset_mm", "mm"),
+        PdmPurpose("pad_inspection", "흡착 패드 오염", "DELTA", "pad_contamination",
                    "pad_contamination_pct", "%"),
-        PdmPurpose("belt_wear", "벨트 마모", "CONV-01", "belt_wear", "belt_wear_pct", "%"),
-        PdmPurpose("motor_thermal", "모터 과열(열화상)", "CONV-01", "motor_hotspot",
+        PdmPurpose("belt_wear", "벨트 마모", "CONV", "belt_wear", "belt_wear_pct", "%"),
+        PdmPurpose("motor_thermal", "모터 과열(열화상)", "CONV", "motor_hotspot",
                    "motor_hotspot_c", "°C", thermal=True),
     )
 }

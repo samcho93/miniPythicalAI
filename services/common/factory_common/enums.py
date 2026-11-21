@@ -29,6 +29,21 @@ class PlanStatus(StrEnum):
     COMPLETED = "COMPLETED"
 
 
+class ScheduleStatus(StrEnum):
+    DRAFT = "DRAFT"  # 작성 · 편집 중
+    CONFIRMED = "CONFIRMED"  # 계획 확정(검토 완료)
+    RELEASED = "RELEASED"  # MES 작업지시 · 설비 배정 전송(생산 시작)
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
+class PurchaseStatus(StrEnum):
+    OPEN = "OPEN"
+    PARTIAL = "PARTIAL"
+    RECEIVED = "RECEIVED"
+    CANCELLED = "CANCELLED"
+
+
 class ShipmentStatus(StrEnum):
     PENDING = "PENDING"
     CONFIRMED = "CONFIRMED"
@@ -53,6 +68,8 @@ class EquipmentState(StrEnum):
     PAUSED = "PAUSED"
     ERROR = "ERROR"
     MAINTENANCE = "MAINTENANCE"
+    CHANGEOVER = "CHANGEOVER"  # 품목(색) 전환
+    OFF = "OFF"  # 사용 안 함(셀 비활성)
 
 
 class Severity(StrEnum):

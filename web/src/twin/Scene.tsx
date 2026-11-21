@@ -10,9 +10,11 @@ import URDFLoader, { type URDFRobot } from 'urdf-loader';
 import type { Tone } from '../lib/format';
 import { RENDER_DELAY_MS, sampleBuffer, type TimedSnapshot } from './interpolate';
 import { deltaIk } from './kinematics';
+import { eqCode, layoutBounds, toWorld, type CellPlacement } from './cells';
 import {
   aluMat,
   CardboardShell,
+  floorTex,
   Foot,
   FrlUnit,
   GearMotor,
@@ -32,12 +34,15 @@ export const MAX_PIECES = 64;
 export interface ViewPreset {
   id: string;
   label: string;
-  position: Vec3; // 월드 좌표(+Z 위)
+  /** 설비 기준 좌표(+Z 위). 장면이 선택한 설비 위치로 옮깁니다. 'factory' 는 배치 전체에 맞춤 */
+  position: Vec3;
   target: Vec3;
+  scope?: 'cell' | 'factory';
 }
 
 export const VIEW_PRESETS: ViewPreset[] = [
-  { id: 'all', label: '전체', position: [1.45, -2.45, 1.45], target: [0.56, 0.16, -0.22] },
+  { id: 'factory', label: '공장 전체', position: [0, 0, 0], target: [0, 0, 0], scope: 'factory' },
+  { id: 'all', label: '설비', position: [1.45, -2.45, 1.45], target: [0.56, 0.16, -0.22] },
   { id: 'delta', label: '델타 셀', position: [0.42, -0.8, 0.62], target: [0.75, 0.08, 0.2] },
   { id: 'ur', label: 'UR 셀', position: [1.75, -0.4, 0.8], target: [1.0, 0.4, 0.14] },
   { id: 'ship', label: '적재·출고', position: [0.3, 1.5, 0.8], target: [0.62, 0.45, 0.06] },
@@ -56,11 +61,20 @@ export interface EquipmentLabel {
   bubble?: string; // 예지보전 알람 말풍선
 }
 
+export interface SceneCell {
+  no: number;
+  cfg: LineConfig;
+  place: CellPlacement;
+  urSafety: string;
+}
+
 export interface TwinSceneProps {
   cfg: LineConfig;
-  bufferRef: RefObject<TimedSnapshot[]>;
+  cells: SceneCell[];
+  /** 시점 프리셋 기준 설비 */
+  focus: number;
+  buffersRef: RefObject<Record<number, TimedSnapshot[]>>;
   labels: Record<string, EquipmentLabel>;
-  urSafety: string;
   selected: string | null;
   onSelect: (code: string | null) => void;
   preset: ViewPreset;
@@ -84,13 +98,24 @@ declare global {
 }
 
 // ------------------------------------------------------------ 프레임 구동
-function Driver({ bufferRef }: { bufferRef: RefObject<TimedSnapshot[]> }) {
-  const { cfg, sceneRef } = useTwin();
+/** 설비 1대: 버퍼에서 렌더 시각의 스냅샷을 보간해 장면 상태를 만들고 제품 색을 맞춤 */
+function CellDriver({ buffersRef }: { buffersRef: RefObject<Record<number, TimedSnapshot[]>> }) {
+  const { cfg, sceneRef, cell, pieceMat } = useTwin();
+  useFrame(() => {
+    const buf = buffersRef.current?.[cell];
+    const snap = buf ? sampleBuffer(buf, performance.now() - RENDER_DELAY_MS) : null;
+    sceneRef.current = snap ? toSceneState(snap, cfg) : null;
+    const hex = sceneRef.current?.productHex;
+    if (hex && `#${pieceMat.color.getHexString()}` !== hex) pieceMat.color.set(hex);
+  }, -1);
+  return null;
+}
+
+/** 렌더 통계(fps · 삼각형 · 드로콜) — 성능 측정 스크립트가 읽습니다 */
+function Stats() {
   const gl = useThree((s) => s.gl);
   const stat = useRef({ frames: 0, total: 0, last: performance.now() });
   useFrame(() => {
-    const snap = sampleBuffer(bufferRef.current, performance.now() - RENDER_DELAY_MS);
-    sceneRef.current = snap ? toSceneState(snap, cfg) : null;
     const s = stat.current;
     s.frames++;
     s.total++;
@@ -137,7 +162,7 @@ function Ticker({ fps }: { fps: number }) {
   return null;
 }
 
-function CameraRig({ preset, token }: { preset: ViewPreset; token: number }) {
+function CameraRig({ preset, token }: { preset: { position: Vec3; target: Vec3 }; token: number }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as {
     target: THREE.Vector3;
@@ -222,7 +247,7 @@ const PIECE_SURFACE = { metalness: 0.35, roughness: 0.4 };
 
 /** 포장박스(골판지): children[0] = 껍데기, children[1..] = 슬롯 공작물(슬롯 수만큼) */
 function PackBox({ filled }: { filled: number }) {
-  const { cfg } = useTwin();
+  const { cfg, pieceMat } = useTwin();
   const wp = cfg.workpiece;
   const h = cfg.box.size[2];
   const yaw = (cfg.box.slot_theta_deg * Math.PI) / 180;
@@ -236,9 +261,9 @@ function PackBox({ filled }: { filled: number }) {
           position={[dx, dy, -h / 2 + 0.003 + wp.height / 2]}
           rotation={[0, 0, yaw]}
           castShadow
+          material={pieceMat}
         >
           <boxGeometry args={[wp.length, wp.width, wp.height]} />
-          <meshStandardMaterial color={PIECE_COLOR} {...PIECE_SURFACE} />
         </mesh>
       ))}
     </>
@@ -393,7 +418,7 @@ function Conveyor() {
 }
 
 const dummy = new THREE.Object3D();
-const COLOR_PIECE = new THREE.Color(PIECE_COLOR);
+const tmpColor = new THREE.Color();
 const COLOR_TARGET = new THREE.Color('#ffb020');
 
 /** 벨트 위 공작물(인스턴싱). 다음 픽 대상은 색으로 강조 + 아래 TargetRing 으로 병행 표시 */
@@ -412,7 +437,7 @@ function Pieces() {
       dummy.rotation.set(0, 0, p.yaw);
       dummy.updateMatrix();
       m.setMatrixAt(i, dummy.matrix);
-      m.setColorAt(i, p.targeted ? COLOR_TARGET : COLOR_PIECE);
+      m.setColorAt(i, p.targeted ? COLOR_TARGET : tmpColor.set(p.hex));
     }
     m.count = n;
     m.instanceMatrix.needsUpdate = true;
@@ -472,7 +497,7 @@ const elbowAxis =
   (s: SceneState): [Vec3, Vec3] => [rodEnds(i, ROD_HALF)(s)[0], rodEnds(i, -ROD_HALF)(s)[0]];
 
 function DeltaRobot() {
-  const { cfg } = useTwin();
+  const { cfg, pieceMat } = useTwin();
   const d = cfg.delta;
   const wp = cfg.workpiece;
   const [bx, by, bz] = d.base;
@@ -609,9 +634,8 @@ function DeltaRobot() {
           }
         }}
       >
-        <mesh castShadow>
+        <mesh castShadow material={pieceMat}>
           <boxGeometry args={[wp.length, wp.width, wp.height]} />
-          <meshStandardMaterial color={PIECE_COLOR} {...PIECE_SURFACE} />
         </mesh>
       </Dyn>
     </group>
@@ -1328,13 +1352,178 @@ function EquipmentZone(props: {
 }
 
 // ------------------------------------------------------------ 장면
-export function TwinScene(props: TwinSceneProps) {
-  const { cfg, low } = props;
+/** 설비 배치 전체에 까는 공장 바닥(에폭시) */
+function Floor({ min, max, z }: { min: Vec3; max: Vec3; z: number }) {
+  const w = max[0] - min[0] + 5;
+  const d = max[1] - min[1] + 4;
+  const tex = useMemo(() => {
+    const t = floorTex().clone();
+    t.repeat.set(w, d);
+    t.needsUpdate = true;
+    return t;
+  }, [w, d]);
+  useEffect(() => () => tex.dispose(), [tex]);
+  return (
+    <mesh position={[(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, z - 0.002]} receiveShadow>
+      <boxGeometry args={[w, d, 0.004]} />
+      <meshStandardMaterial map={tex} roughness={0.55} metalness={0.05} />
+    </mesh>
+  );
+}
+
+/** 주광(그림자): 배치 중심을 비추고 그림자 범위를 배치 크기에 맞춤 */
+function Sun({ center, span, low }: { center: Vec3; span: number; low: boolean }) {
+  const ref = useRef<THREE.DirectionalLight>(null);
+  const scene = useThree((s) => s.scene);
+  const c = w2t(center);
+  const half = Math.max(2, span * 0.75);
+  useEffect(() => {
+    const light = ref.current;
+    if (!light) return;
+    light.target.position.copy(c);
+    scene.add(light.target);
+    light.target.updateMatrixWorld();
+    return () => {
+      scene.remove(light.target);
+    };
+  }, [scene, c.x, c.y, c.z]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <directionalLight
+      ref={ref}
+      position={[c.x + 2.0, c.y + 3.6, c.z + 1.8]}
+      intensity={1.6}
+      castShadow={!low}
+      shadow-mapSize={[2048, 2048]}
+      shadow-bias={-0.0003}
+      shadow-normalBias={0.015}
+      shadow-camera-left={-half}
+      shadow-camera-right={half}
+      shadow-camera-top={half}
+      shadow-camera-bottom={-half}
+      shadow-camera-near={0.5}
+      shadow-camera-far={8 + span}
+    />
+  );
+}
+
+/** 설비 1대(작업대) — 배치 위치로 옮긴 그룹 안에서 셀 로컬 좌표 그대로 그립니다. */
+function CellScene(props: {
+  cell: SceneCell;
+  buffersRef: RefObject<Record<number, TimedSnapshot[]>>;
+  labels: Record<string, EquipmentLabel>;
+  selected: string | null;
+  onSelect: (code: string | null) => void;
+  low: boolean;
+  focused: boolean;
+}) {
+  const { cell, low } = props;
   const sceneRef = useRef<SceneState | null>(null);
-  const ctx = useMemo(() => ({ cfg, sceneRef }), [cfg]);
-  const zones = useMemo(() => equipmentZones(cfg), [cfg]);
-  const first = VIEW_PRESETS[0]!;
+  const pieceMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: PIECE_COLOR, ...PIECE_SURFACE }),
+    [],
+  );
+  useEffect(() => () => pieceMat.dispose(), [pieceMat]);
+  const ctx = useMemo(
+    () => ({ cfg: cell.cfg, sceneRef, cell: cell.no, pieceMat }),
+    [cell.cfg, cell.no, pieceMat],
+  );
+  const zones = useMemo(() => equipmentZones(cell.cfg), [cell.cfg]);
+  const air = eqCode('AIR', cell.no);
+  return (
+    <group position={cell.place.offset} rotation={[0, 0, cell.place.yaw]}>
+      <Ctx.Provider value={ctx}>
+        <CellDriver buffersRef={props.buffersRef} />
+        <Workbench />
+        <Conveyor />
+        <Pieces />
+        <TargetRing />
+        <DeltaRobot />
+        <BoxFlow />
+        <UrRobot safety={cell.urSafety} />
+        <CrateArea />
+        <CameraMarkers selected={props.selected} />
+        <AirUnit selected={props.selected === air} />
+        {!low && <TeachPendant />}
+        {zones.map((z) => (
+          <EquipmentZone
+            key={z.code}
+            zone={z}
+            label={props.labels[z.code]}
+            selected={props.selected === z.code}
+            showLabel={!low && props.focused}
+            onSelect={props.onSelect}
+          />
+        ))}
+        <CellTag no={cell.no} focused={props.focused} />
+      </Ctx.Provider>
+    </group>
+  );
+}
+
+/** 작업대 앞 바닥의 설비 번호 · 생산 품목 표시 */
+function CellTag({ no, focused }: { no: number; focused: boolean }) {
+  const { cfg, sceneRef } = useTwin();
+  const ref = useRef<HTMLDivElement>(null);
+  const [x0, x1] = cfg.workbench.x_range;
+  const [y0] = cfg.workbench.y_range;
+  useFrame(() => {
+    const el = ref.current;
+    const s = sceneRef.current;
+    if (!el) return;
+    const hex = s?.productHex ?? '#eef0f2';
+    el.style.setProperty('--product', hex);
+  });
+  return (
+    <Html position={[(x0 + x1) / 2, y0 - 0.12, 0.02]} center zIndexRange={[5, 0]}>
+      <div ref={ref} className={focused ? 'cell-tag focused' : 'cell-tag'}>
+        <i aria-hidden="true" />
+        설비 #{no}
+      </div>
+    </Html>
+  );
+}
+
+/** 프리셋 → 월드 시점: 설비 프리셋은 선택한 설비 위치로 옮기고, 공장 전체는 배치 경계에 맞춤 */
+export function resolvePreset(
+  preset: ViewPreset,
+  cells: SceneCell[],
+  focus: number,
+  bounds: [Vec3, Vec3],
+): { position: Vec3; target: Vec3 } {
+  if (preset.scope === 'factory') {
+    const [min, max] = bounds;
+    const cx = (min[0] + max[0]) / 2;
+    const cy = (min[1] + max[1]) / 2;
+    const span = Math.max(max[0] - min[0], (max[1] - min[1]) * 1.3, 1.6);
+    return {
+      position: [cx + 0.3 * span, min[1] - 0.95 * span - 0.4, 0.75 * span + 0.5],
+      target: [cx, cy + 0.1, -0.25],
+    };
+  }
+  const place = cells.find((c) => c.no === focus)?.place ?? cells[0]?.place;
+  if (!place) return preset;
+  return { position: toWorld(preset.position, place), target: toWorld(preset.target, place) };
+}
+
+export function TwinScene(props: TwinSceneProps) {
+  const { cfg, low, cells } = props;
+  const bounds = useMemo(
+    () =>
+      layoutBounds(
+        cells.map((c) => c.place),
+        cfg,
+      ),
+    [cells, cfg],
+  );
+  const view = useMemo(
+    () => resolvePreset(props.preset, cells, props.focus, bounds),
+    [props.preset, cells, props.focus, bounds],
+  );
+  const first = useRef(view).current;
   const frameloop = !props.active ? 'never' : low ? 'demand' : 'always';
+  const [min, max] = bounds;
+  const center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, 0];
+  const span = Math.max(max[0] - min[0], max[1] - min[1]);
 
   return (
     <Canvas
@@ -1342,65 +1531,42 @@ export function TwinScene(props: TwinSceneProps) {
       dpr={low ? 0.75 : [1, 1.5]}
       shadows={!low}
       gl={{ antialias: !low, powerPreference: 'high-performance' }}
-      camera={{ position: w2t(first.position), fov: 38, near: 0.05, far: 30 }}
+      camera={{ position: w2t(first.position), fov: 38, near: 0.05, far: 40 }}
       onPointerMissed={() => props.onSelect(null)}
     >
-      <Ctx.Provider value={ctx}>
-        <Driver bufferRef={props.bufferRef} />
-        {low && props.active && <Ticker fps={15} />}
-        <CameraRig preset={props.preset} token={props.presetToken} />
-        <OrbitControls
-          makeDefault
-          enableDamping={!low}
-          maxPolarAngle={Math.PI / 2 + 0.05}
-          minDistance={0.3}
-          maxDistance={7}
-          target={w2t(first.target)}
-        />
-        {!low && <RoomEnv />}
-        <color attach="background" args={['#eef1f4']} />
-        <hemisphereLight args={['#ffffff', '#8792a0', low ? 1.1 : 0.5]} />
-        {/* 주광(천장 조명 방향, 그림자) + 반대편 보조광 */}
-        <directionalLight
-          position={[2.0, 3.6, 1.8]}
-          intensity={1.6}
-          castShadow={!low}
-          shadow-mapSize={[2048, 2048]}
-          shadow-bias={-0.0003}
-          shadow-normalBias={0.015}
-          shadow-camera-left={-2}
-          shadow-camera-right={2}
-          shadow-camera-top={2}
-          shadow-camera-bottom={-2}
-          shadow-camera-near={0.5}
-          shadow-camera-far={8}
-        />
-        {!low && <directionalLight position={[-2.2, 2.0, -2.4]} intensity={0.35} />}
-        {/* 월드 좌표계(+Z 위)를 three(+Y 위)로 돌려 놓습니다. 이 그룹 안은 line.yaml 좌표 그대로. */}
-        <group rotation={[-Math.PI / 2, 0, 0]}>
-          <Workbench />
-          <Conveyor />
-          <Pieces />
-          <TargetRing />
-          <DeltaRobot />
-          <BoxFlow />
-          <UrRobot safety={props.urSafety} />
-          <CrateArea />
-          <CameraMarkers selected={props.selected} />
-          <AirUnit selected={props.selected === 'AIR-01'} />
-          {!low && <TeachPendant />}
-          {zones.map((z) => (
-            <EquipmentZone
-              key={z.code}
-              zone={z}
-              label={props.labels[z.code]}
-              selected={props.selected === z.code}
-              showLabel={!low}
-              onSelect={props.onSelect}
-            />
-          ))}
-        </group>
-      </Ctx.Provider>
+      <Stats />
+      {low && props.active && <Ticker fps={15} />}
+      <CameraRig preset={view} token={props.presetToken} />
+      <OrbitControls
+        makeDefault
+        enableDamping={!low}
+        maxPolarAngle={Math.PI / 2 + 0.05}
+        minDistance={0.3}
+        maxDistance={9 + span}
+        target={w2t(first.target)}
+      />
+      {!low && <RoomEnv />}
+      <color attach="background" args={['#eef1f4']} />
+      <hemisphereLight args={['#ffffff', '#8792a0', low ? 1.1 : 0.5]} />
+      {/* 주광(천장 조명 방향, 그림자) + 반대편 보조광 */}
+      <Sun center={center} span={span} low={low} />
+      {!low && <directionalLight position={[-2.2, 2.0, -2.4]} intensity={0.35} />}
+      {/* 월드 좌표계(+Z 위)를 three(+Y 위)로 돌려 놓습니다. 이 그룹 안은 line.yaml 좌표 그대로. */}
+      <group rotation={[-Math.PI / 2, 0, 0]}>
+        <Floor min={min} max={max} z={-cfg.workbench.height} />
+        {cells.map((c) => (
+          <CellScene
+            key={c.no}
+            cell={c}
+            buffersRef={props.buffersRef}
+            labels={props.labels}
+            selected={props.selected}
+            onSelect={props.onSelect}
+            low={low || cells.length > 2}
+            focused={c.no === props.focus}
+          />
+        ))}
+      </group>
     </Canvas>
   );
 }

@@ -417,6 +417,14 @@ make lint                 # ruff, mypy, eslint
   UR 은 직선 경로(수직 진입 + 테두리 위 수평 이송) · 그리퍼 0.14 m(연장대) · 적재함 높이 0.21 m 로 충돌 회피(`tests/test_ur_collision.py`).
   박스 컨베이어 앞에 빈 박스 매거진: 인덱스 이송 1회에 박스 3개(매거진 → 대기 → 적재 → UR 픽)가 함께 이동.
   3D 기구물은 `web/src/twin/parts.tsx`(프로파일 · 골판지 · 적재함 · 기어드 모터 · 카메라 · FRL), 정적 부품은 형상 병합으로 드로콜 절감.
+- **설비(셀) 1~4대**: 설비 1대 = 작업대 통째(컨베이어 · 델타 · UR3 · 박스 라인 · 적재함 · 카메라 A/B · PLC).
+  설비 코드 = 역할 + 번호(`CONV-02`, `CAM-A-03`, `factory_common/cells.py` · `web/src/twin/cells.ts`), line_id `line1~4`.
+  런타임은 설비마다 게이트웨이 · 레코더 · MES 연동 · 무작위 유지보수 포인트를 따로 둠. 대수는 `PUT /api/line/cells`(DB `line_cell`).
+  3D 는 1~3대 한 줄, 4대 2×2 자동 배치. 삼각형 예산은 설비 1대당 20만(4대 45 fps, 헤드리스 Edge · Iris Xe).
+- **색상 제품 5종**(화이트 · 레드 · 옐로 · 그린 · 블루): 완제품 `FG-BOX4-{색}` = 공작물 `WP-RECT-{색}` ×4 + `PK-BOX`.
+  설비 1대는 한 번에 한 색(작업오더 시작 시 공급 색 전환, 끝나도 마지막 셋업 유지). 카메라 A 는 컬러, 검출은 채널 최댓값.
+- **설비 배정**(`factory_common/planning.py`): 설비 수 = max(색 수, 총 소요시간 ÷ 가용시간), 긴 색은 남는 설비로 분할,
+  LPT 배정 + 품목 전환 시간. 작업오더는 `cell_no · seq · planned_start/end` 를 가지며 설비별 MES 연동이 순서대로 시작.
 - 예지보전 카메라 용도는 `camera_b.purposes`(벨트 사행 · 흡착 패드 · 벨트 마모 · 모터 열화상).
 - 무작위 유지보수 포인트(`maintenance_sim`): 진행형 열화 자동 발생 → `fault_injection_event`(source=scheduled) → 정비 오더 완료 시 해소.
 - LLM 정비 권고: 기본 `LLM_PROVIDER=rules`(외부 호출 없음), `anthropic` 이면 Claude(`claude-opus-5-5`). 기록 `llm_advice`.

@@ -21,7 +21,7 @@ def released_work_order(stack: Stack, qty: int = 10) -> tuple[dict, dict, dict]:
     """수주 → 생산계획 → MES 전송 → 작업 시작까지 진행하고 (수주, 계획, 작업오더)를 돌려줍니다."""
     order = stack.erp.post(
         "/api/erp/orders",
-        json={"customer_code": "C-001", "lines": [{"item_code": "FG-BOX4", "qty": qty}]},
+        json={"customer_code": "C-001", "lines": [{"item_code": "FG-BOX4-WHT", "qty": qty}]},
         headers=ACTOR,
     )
     assert order.status_code == 201, order.text
@@ -72,8 +72,8 @@ def test_order_to_shipment_flow(seeded: Stack) -> None:
 
     # ERP: 완제품 입고 + BOM 백플러시 + 계획 완료
     mid = stock(s)
-    assert mid["FG-BOX4"] == before.get("FG-BOX4", 0) + 10
-    assert mid["WP-RECT"] == before["WP-RECT"] - 40
+    assert mid["FG-BOX4-WHT"] == before.get("FG-BOX4-WHT", 0) + 10
+    assert mid["WP-RECT-WHT"] == before["WP-RECT-WHT"] - 40
     assert mid["PK-BOX"] == before["PK-BOX"] - 10
     done_plan = next(p for p in s.erp.get("/api/erp/plans").json() if p["id"] == plan["id"])
     assert done_plan["status"] == "COMPLETED" and done_plan["produced_qty"] == 10
@@ -101,7 +101,7 @@ def test_order_to_shipment_flow(seeded: Stack) -> None:
         assert confirmed.json()["status"] == "CONFIRMED"
         assert s.erp.get(f"/api/erp/orders/{order['id']}").json()["status"] == expected
 
-    assert stock(s)["FG-BOX4"] == before.get("FG-BOX4", 0)
+    assert stock(s)["FG-BOX4-WHT"] == before.get("FG-BOX4-WHT", 0)
     txn_types = {t["txn_type"] for t in s.erp.get("/api/erp/inventory/txns").json()}
     assert {"RECEIPT", "ISSUE", "SHIPMENT"} <= txn_types
 
@@ -115,7 +115,7 @@ def test_release_is_idempotent_on_mes_side(seeded: Stack) -> None:
     _, plan, wo = released_work_order(seeded)
     again = seeded.mes.post(
         "/api/mes/work-orders",
-        json={"plan_no": plan["plan_no"], "item_code": "FG-BOX4", "target_qty": 10},
+        json={"plan_no": plan["plan_no"], "item_code": "FG-BOX4-WHT", "target_qty": 10},
     )
     assert again.status_code == 200 and again.json()["wo_no"] == wo["wo_no"]
     assert len(seeded.mes.get("/api/mes/work-orders").json()) == 1
@@ -125,7 +125,7 @@ def test_release_is_idempotent_on_mes_side(seeded: Stack) -> None:
 
 def test_result_requires_running_work_order(seeded: Stack) -> None:
     wo = seeded.mes.post(
-        "/api/mes/work-orders", json={"item_code": "FG-BOX4", "target_qty": 5}
+        "/api/mes/work-orders", json={"item_code": "FG-BOX4-WHT", "target_qty": 5}
     ).json()
     assert wo["status"] == "WAITING"
     res = seeded.mes.post("/api/mes/results", json={"work_order_no": wo["wo_no"], "good_qty": 5})
@@ -147,7 +147,7 @@ def test_erp_outage_then_resync_without_double_counting(seeded: Stack) -> None:
         json={"work_order_no": wo["wo_no"], "good_qty": 4, "defect_qty": 1, "defect_code": "DENT"},
     )
     assert res.status_code == 201 and res.json()["erp_synced"] is False
-    assert stock(s).get("FG-BOX4", 0) == before.get("FG-BOX4", 0)  # ERP 미반영
+    assert stock(s).get("FG-BOX4-WHT", 0) == before.get("FG-BOX4-WHT", 0)  # ERP 미반영
     assert [r["id"] for r in s.mes.get("/api/mes/results?erp_synced=false").json()] == [
         res.json()["id"]
     ]
@@ -156,18 +156,18 @@ def test_erp_outage_then_resync_without_double_counting(seeded: Stack) -> None:
     for _ in range(2):  # 재전송을 반복해도 한 번만 반영
         synced = s.mes.post(f"/api/mes/results/{res.json()['id']}/sync")
         assert synced.json()["erp_synced"] is True
-    assert stock(s)["FG-BOX4"] == before.get("FG-BOX4", 0) + 4
+    assert stock(s)["FG-BOX4-WHT"] == before.get("FG-BOX4-WHT", 0) + 4
 
     # ERP 입고 API 자체도 같은 LOT 재요청을 중복 처리하지 않습니다.
     dup = s.erp.post(
         "/api/erp/inventory/production-receipts",
         json={
-            "item_code": "FG-BOX4", "qty": 4, "lot_no": res.json()["lot_no"],
+            "item_code": "FG-BOX4-WHT", "qty": 4, "lot_no": res.json()["lot_no"],
             "work_order_no": wo["wo_no"],
         },
     )
     assert dup.json()["duplicate"] is True
-    assert stock(s)["FG-BOX4"] == before.get("FG-BOX4", 0) + 4
+    assert stock(s)["FG-BOX4-WHT"] == before.get("FG-BOX4-WHT", 0) + 4
 
     quality = s.mes.get("/api/mes/quality").json()
     assert quality[0]["defect_code"] == "DENT" and quality[0]["qty"] == 1
@@ -228,11 +228,11 @@ def test_equipment_alarm_maintenance(seeded: Stack) -> None:
 
 def test_validation_and_duplicates(seeded: Stack) -> None:
     s = seeded
-    dup = {"code": "WP-RECT", "name": "중복", "item_type": "RAW"}
+    dup = {"code": "WP-RECT-WHT", "name": "중복", "item_type": "RAW"}
     assert s.erp.post("/api/erp/items", json=dup).status_code == 409
     assert s.erp.post(
         "/api/erp/orders",
-        json={"customer_code": "NOPE", "lines": [{"item_code": "FG-BOX4", "qty": 1}]},
+        json={"customer_code": "NOPE", "lines": [{"item_code": "FG-BOX4-WHT", "qty": 1}]},
     ).status_code == 404
     assert s.erp.post(
         "/api/erp/orders", json={"customer_code": "C-001", "lines": []}
@@ -240,5 +240,5 @@ def test_validation_and_duplicates(seeded: Stack) -> None:
     assert s.erp.post(
         "/api/erp/inventory/adjustments", json={"item_code": "PK-BOX", "qty": -99999}
     ).status_code == 409
-    boms = s.erp.get("/api/erp/boms?parent_code=FG-BOX4").json()
-    assert {(b["component_code"], b["qty_per"]) for b in boms} == {("WP-RECT", 4), ("PK-BOX", 1)}
+    boms = s.erp.get("/api/erp/boms?parent_code=FG-BOX4-WHT").json()
+    assert {(b["component_code"], b["qty_per"]) for b in boms} == {("WP-RECT-WHT", 4), ("PK-BOX", 1)}

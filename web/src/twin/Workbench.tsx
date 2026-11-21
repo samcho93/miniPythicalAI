@@ -5,7 +5,7 @@ import { Html } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { floorTex, mergeParts, Profile } from './parts';
+import { mergeParts, Profile } from './parts';
 import { Block, useTwin } from './sceneKit';
 import type { SceneState } from './sceneState';
 import type { Vec3 } from './types';
@@ -176,28 +176,24 @@ function Frame() {
           </mesh>
         </group>
       ))}
-      {/* 바닥(에폭시) + 작업 구역 안전선(황색) */}
-      <mesh position={[cx, cy, -h - 0.002]} receiveShadow>
-        <boxGeometry args={[7, 5, 0.004]} />
-        <meshStandardMaterial map={floorTex()} roughness={0.55} metalness={0.05} />
-      </mesh>
+      {/* 작업 구역 안전선(황색). 바닥은 장면(Scene.Floor)이 설비 배치 전체에 깝니다. */}
       {(
         [
           [
-            [lx + 0.9, 0.05],
-            [cx, y0 - 0.45],
+            [lx + 0.6, 0.05],
+            [cx, y0 - 0.3],
           ],
           [
-            [lx + 0.9, 0.05],
-            [cx, y1 + 0.45],
+            [lx + 0.6, 0.05],
+            [cx, y1 + 0.3],
           ],
           [
-            [0.05, ly + 0.9],
-            [x0 - 0.45, cy],
+            [0.05, ly + 0.6],
+            [x0 - 0.3, cy],
           ],
           [
-            [0.05, ly + 0.9],
-            [x1 + 0.45, cy],
+            [0.05, ly + 0.6],
+            [x1 + 0.3, cy],
           ],
         ] as const
       ).map(([[sx, sy], [px, py]], i) => (

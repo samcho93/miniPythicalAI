@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from factory_ai.infer import EQUIPMENT_KO, FEATURE_KO
+from factory_ai.infer import FEATURE_KO
+from factory_common.cells import equipment_label
 from factory_common.equipment import FAULT_LABEL_KO
 from factory_common.models import (
     Equipment,
@@ -45,7 +46,7 @@ class MaintenanceAdvice(BaseModel):
 
 
 SYSTEM_PROMPT = """당신은 교육용 스마트 미니팩토리의 설비 보전 엔지니어를 돕는 조언자입니다.
-라인 구성: 공급 컨베이어(CONV-01, 모터 · 벨트) → 카메라 검출 → 델타 로봇(DELTA-01, 진공 흡착 패드)
+설비(#n, 1~4대 동일 구성): 공급 컨베이어(CONV-0n, 모터 · 벨트) → 카메라 검출 → 델타 로봇(DELTA-0n, 흡착 패드)
 → 포장박스 → UR3 → 적재함. 예지보전 모델(IsolationForest + z-점수)의 알람과 근거를 받습니다.
 
 원칙:
@@ -82,7 +83,7 @@ def build_context(db: Session, *, alert_id: int | None = None,
     return {
         "generated_at": (now.isoformat() if now else None),
         "equipment": {"code": eq.code, "name": eq.name,
-                      "name_ko": EQUIPMENT_KO.get(eq.code, eq.name)},
+                      "name_ko": equipment_label(eq.code)},
         "alert": None if alert is None else {
             "id": alert.id, "level": alert.level, "message": alert.message,
             "status": alert.status, "created_at": alert.created_at.isoformat(),

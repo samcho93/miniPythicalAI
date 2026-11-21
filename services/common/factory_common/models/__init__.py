@@ -1,4 +1,5 @@
 from factory_common.models.ai import (
+    AiConversation,
     DatasetVersion,
     FaultInjectionEvent,
     FeatureWindow,
@@ -6,6 +7,7 @@ from factory_common.models.ai import (
     LlmAdvice,
     ModelRegistry,
     PdmAlert,
+    PdmAnalysis,
 )
 from factory_common.models.base import AuditLog, Base
 from factory_common.models.erp import (
@@ -15,15 +17,19 @@ from factory_common.models.erp import (
     InventoryTxn,
     Item,
     ProductionPlan,
+    ProductionSchedule,
+    PurchaseOrder,
     SalesOrder,
     SalesOrderLine,
     Shipment,
     ShipmentLine,
+    Supplier,
 )
 from factory_common.models.mes import (
     Alarm,
     Equipment,
     EquipmentStateLog,
+    LineCell,
     Lot,
     LotGenealogy,
     MaintenanceOrder,
@@ -44,6 +50,12 @@ from factory_common.models.ts import (
 
 __all__ = [
     "HYPERTABLES",
+    "AiConversation",
+    "LineCell",
+    "PdmAnalysis",
+    "ProductionSchedule",
+    "PurchaseOrder",
+    "Supplier",
     "Alarm",
     "AuditLog",
     "Base",

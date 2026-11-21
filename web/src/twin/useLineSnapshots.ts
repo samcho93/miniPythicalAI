@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { parseTs } from '../lib/format';
-import { pushSnapshot, type TimedSnapshot } from './interpolate';
 import { startDemoSource } from '../demo/line';
+import { parseTs } from '../lib/format';
 import { DEMO } from '../lib/demo';
-import { startMockSource } from './mockSource';
-import type { LineConfig, LineSnapshot } from './types';
+import { pushSnapshot, type TimedSnapshot } from './interpolate';
+import { startMockFactory } from './mockSource';
+import type { FactorySnapshot, LineConfig, LineSnapshot } from './types';
 
 export type ConnStatus = 'connecting' | 'open' | 'closed' | 'mock';
 
-export interface LineFeed {
-  /** 3D 보간용 버퍼(렌더 루프에서 직접 읽음) */
-  bufferRef: RefObject<TimedSnapshot[]>;
-  /** 패널 표시용 최신 스냅샷(초당 약 4회 갱신) */
-  latest: LineSnapshot | null;
+export interface FactoryFeed {
+  /** 설비 번호 → 3D 보간용 버퍼(렌더 루프에서 직접 읽음) */
+  buffersRef: RefObject<Record<number, TimedSnapshot[]>>;
+  /** 패널 표시용 최신 공장 스냅샷(초당 약 4회 갱신) */
+  latest: FactorySnapshot | null;
   status: ConnStatus;
   /** 스냅샷 타임스탬프 기준 지연(ms). 알 수 없으면 null */
   lagMs: number | null;
@@ -21,25 +21,40 @@ export interface LineFeed {
 const PANEL_REFRESH_MS = 250;
 const STALE_MS = 3000;
 
-/** WebSocket(/api/line/ws) 또는 목 소스에서 스냅샷을 받아 버퍼에 쌓습니다. 끊기면 자동 재연결. */
-export function useLineSnapshots(cfg: LineConfig, mock: boolean): LineFeed {
-  const bufferRef = useRef<TimedSnapshot[]>([]);
-  const lastRef = useRef<{ snap: LineSnapshot; at: number } | null>(null);
-  const [latest, setLatest] = useState<LineSnapshot | null>(null);
+/**
+ * 공장 전체 스냅샷(WebSocket /api/line/ws?all=1, 또는 목 소스)을 받아 설비별 버퍼에 쌓습니다.
+ * 끊기면 자동 재연결. 목 모드는 mockCells 대의 설비를 브라우저에서 모사합니다.
+ */
+export function useFactorySnapshots(cfg: LineConfig, mock: boolean, mockCells = 2): FactoryFeed {
+  const buffersRef = useRef<Record<number, TimedSnapshot[]>>({});
+  const lastRef = useRef<{ snap: FactorySnapshot; at: number } | null>(null);
+  const [latest, setLatest] = useState<FactorySnapshot | null>(null);
   const [status, setStatus] = useState<ConnStatus>(mock ? 'mock' : 'connecting');
   const [lagMs, setLagMs] = useState<number | null>(null);
 
   useEffect(() => {
-    const onSnapshot = (snap: LineSnapshot) => {
-      pushSnapshot(bufferRef.current, { t: performance.now(), snap });
+    buffersRef.current = {};
+    const onFactory = (snap: FactorySnapshot) => {
+      const now = performance.now();
+      const live = new Set<number>();
+      for (const cell of snap.cells) {
+        const no = cell.cell_no ?? 1;
+        live.add(no);
+        const buf = (buffersRef.current[no] ??= []);
+        pushSnapshot(buf, { t: now, snap: cell });
+      }
+      for (const key of Object.keys(buffersRef.current))
+        if (!live.has(Number(key))) delete buffersRef.current[Number(key)];
       lastRef.current = { snap, at: Date.now() };
     };
+    const single = (cell: LineSnapshot) =>
+      onFactory({ ts: cell.ts, cell_count: 1, max_cells: 1, cells: [cell] });
     let stop = () => {};
 
     if (mock) {
       setStatus('mock');
-      // 정적 데모: 데모 백엔드와 같은 공용 라인(대시보드 · MES · ERP 숫자와 일치)
-      stop = DEMO ? startDemoSource(onSnapshot) : startMockSource(cfg, onSnapshot);
+      // 정적 데모: 데모 백엔드와 같은 공용 라인 1대(대시보드 · MES · ERP 숫자와 일치)
+      stop = DEMO ? startDemoSource(single) : startMockFactory(cfg, mockCells, onFactory);
     } else {
       let ws: WebSocket | null = null;
       let retry: ReturnType<typeof setTimeout> | undefined;
@@ -48,14 +63,16 @@ export function useLineSnapshots(cfg: LineConfig, mock: boolean): LineFeed {
       const connect = () => {
         setStatus('connecting');
         const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-        ws = new WebSocket(`${scheme}://${window.location.host}/api/line/ws?hz=10`);
+        ws = new WebSocket(`${scheme}://${window.location.host}/api/line/ws?hz=10&all=1`);
         ws.onopen = () => {
           delay = 1000;
           setStatus('open');
         };
         ws.onmessage = (ev) => {
           try {
-            onSnapshot(JSON.parse(String(ev.data)) as LineSnapshot);
+            const data = JSON.parse(String(ev.data)) as FactorySnapshot | LineSnapshot;
+            if ('cells' in data) onFactory(data);
+            else single(data); // 이전 서버(설비 1대) 호환
           } catch {
             /* 형식이 다른 메시지는 무시 */
           }
@@ -92,7 +109,7 @@ export function useLineSnapshots(cfg: LineConfig, mock: boolean): LineFeed {
       clearInterval(timer);
       stop();
     };
-  }, [cfg, mock]);
+  }, [cfg, mock, mockCells]);
 
-  return { bufferRef, latest, status, lagMs };
+  return { buffersRef, latest, status, lagMs };
 }

@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from factory_ai.train import MIN_RUNNING, anomaly_scores, load_artifact
+from factory_common.cells import cell_of, equipment_label
 from factory_common.db import as_utc
 from factory_common.equipment import FAULT_LABEL_KO
 from factory_common.models import (
@@ -27,7 +28,6 @@ from factory_common.objstore import ObjectStore
 from factory_common.twin import PdmAlertBrief, PdmLevel, PdmState
 
 LEVEL_ORDER: dict[str, int] = {"NORMAL": 0, "WARNING": 1, "CRITICAL": 2}
-EQUIPMENT_KO = {"CONV-01": "컨베이어", "DELTA-01": "델타 로봇"}
 FEATURE_KO = {
     "vib_rms": "진동 RMS", "vib_kurtosis": "진동 첨도", "vib_crest": "진동 파고율",
     "vib_band_0_50": "진동 0~50Hz", "vib_band_50_200": "진동 50~200Hz",
@@ -62,11 +62,12 @@ class PdmEngine:
     warn_consecutive: int = 3
     critical_consecutive: int = 12
     on_alert: list[Callable[[PdmAlert, str], None]] = field(default_factory=list)
-    on_level: list[Callable[[int], None]] = field(default_factory=list)
+    # (셀 번호, 단계 0/1/2) — 셀(설비)마다 해당 셀 설비들의 최고 단계를 PLC 에 전달
+    on_level: list[Callable[[int, int], None]] = field(default_factory=list)
     states: dict[str, EqState] = field(default_factory=dict)
     _models: dict[tuple[int, str], LoadedModel] = field(default_factory=dict)
     _cursor: int | None = None
-    _plc_level: int = 0
+    _plc_level: dict[int, int] = field(default_factory=dict)
 
     def _model(self, db: Session, eq_id: int, kind: str) -> LoadedModel | None:
         row = db.scalar(select(ModelRegistry).where(
@@ -134,11 +135,15 @@ class PdmEngine:
                 self._raise_alert(db, fw, code, st, anomaly, predicted)
             done += 1
         db.commit()
-        level = max((LEVEL_ORDER[s.level] for s in self.states.values()), default=0)
-        if level != self._plc_level:
-            self._plc_level = level
-            for cb in self.on_level:
-                cb(level)
+        per_cell: dict[int, int] = {}
+        for c, s in self.states.items():
+            cell = cell_of(c) or 1
+            per_cell[cell] = max(per_cell.get(cell, 0), LEVEL_ORDER[s.level])
+        for cell, level in per_cell.items():
+            if level != self._plc_level.get(cell, 0):
+                self._plc_level[cell] = level
+                for cb in self.on_level:
+                    cb(cell, level)
         return done
 
     def _raise_alert(
@@ -153,7 +158,7 @@ class PdmEngine:
                      "value": round(float(x[i]), 4), "z": round(float(z[i]), 2)} for i in top]
         guess = f" ({FAULT_LABEL_KO.get(predicted, predicted)} 의심)" if predicted else ""
         level_ko = "위험" if st.level == "CRITICAL" else "주의"
-        message = f"[{level_ko}] {EQUIPMENT_KO.get(code, code)} 이상 징후{guess}"
+        message = f"[{level_ko}] {equipment_label(code)} 이상 징후{guess}"
         alert = db.scalar(select(PdmAlert).where(PdmAlert.equipment_id == fw.equipment_id,
                                                  PdmAlert.status != "CLOSED"))
         if alert is None:

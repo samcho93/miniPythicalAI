@@ -72,7 +72,7 @@ def test_order_to_shipment_through_simulated_line(plant: Plant) -> None:
     assert {s["lines"][0]["lot_no"] for s in shipments} >= {crate_lot}
     assert p.client.get(f"/api/erp/orders/{order['id']}").json()["status"] == "SHIPPED"
     stock = {i["item_code"]: i["qty_on_hand"] for i in p.client.get("/api/erp/inventory").json()}
-    assert stock["FG-BOX4"] == 0 and stock["WP-RECT"] == 2000 - 40
+    assert stock["FG-BOX4-WHT"] == 0 and stock["WP-RECT-WHT"] == 1200 - 40
 
     # 시계열 저장
     with session_factory()() as db:

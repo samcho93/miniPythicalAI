@@ -1,9 +1,11 @@
 // `?mock=1` 전용: 백엔드 없이 계약(LineSnapshot)과 같은 형태의 스냅샷을 브라우저에서 생성합니다.
 // 공급 → 트래킹 픽 → 박스 4개 → UR 적재 → 적재함 만재 → 출고가 반복됩니다.
 // 3D 화면 검증용 애니메이션이며 실제 라인 로직(PLC)을 대신하지 않습니다.
+import { cellConfig, COLORS, productCode } from './cells';
 import { lerp, lerp3, urIk, urLinePath } from './kinematics';
 import type {
   DeltaStateName,
+  FactorySnapshot,
   LineConfig,
   LineSnapshot,
   SensorValue,
@@ -76,6 +78,8 @@ export class MockLine {
   constructor(
     private readonly cfg: LineConfig,
     seed?: number,
+    /** 생산 색(cells.COLORS 키). 없으면 흰색 */
+    private readonly color: string | null = null,
   ) {
     this.rand = seed === undefined ? Math.random : mulberry32(seed);
     this.deltaPos = [...cfg.delta.home];
@@ -405,10 +409,17 @@ export class MockLine {
   snapshot(): LineSnapshot {
     const { cfg } = this;
     const urBusy = this.urSegments.length > 0;
+    const cellNo = Number(/^line(\d+)$/.exec(cfg.line_id)?.[1] ?? 1);
+    const c = this.color ? COLORS[this.color] : undefined;
     return {
       ts: new Date().toISOString(),
       seq: this.seq++,
       line_id: cfg.line_id,
+      cell_no: cellNo,
+      product: c
+        ? { item_code: productCode(c.key), color: c.key, color_name: c.name, hex: c.hex }
+        : null,
+      work_order_no: c ? `WO-MOCK-${cellNo}` : null,
       hw_mode: 'sim',
       line: {
         state: 'RUNNING',
@@ -432,6 +443,7 @@ export class MockLine {
       workpieces: this.pieces.map((p) => ({
         ...p,
         state: p.id === this.targetId ? 'TARGETED' : 'TRACKED',
+        color: this.color,
       })),
       delta: {
         state: this.deltaState === 'HOLD' ? 'TO_PLACE' : this.deltaState,
@@ -484,6 +496,37 @@ export function startMockSource(
   const timer = setInterval(() => {
     for (let i = 0; i < sub; i++) line.step(dt);
     onSnapshot(line.snapshot());
+  }, 1000 / hz);
+  return () => clearInterval(timer);
+}
+
+/** 목 모드에서 설비별로 생산하는 색(설비 1~4) */
+export const MOCK_COLORS = ['RED', 'BLU', 'YEL', 'GRN'];
+
+/** 설비 count 대의 목 공장: hz 주기로 FactorySnapshot 을 보냅니다. 반환값은 정지 함수. */
+export function startMockFactory(
+  cfg: LineConfig,
+  count: number,
+  onFactory: (snap: FactorySnapshot) => void,
+  hz = 10,
+): () => void {
+  const lines = Array.from(
+    { length: count },
+    (_, i) => new MockLine(cellConfig(cfg, i + 1), 1000 + i * 17, MOCK_COLORS[i] ?? null),
+  );
+  const sub = 5;
+  const dt = 1 / hz / sub;
+  const emit = () =>
+    onFactory({
+      ts: new Date().toISOString(),
+      cell_count: count,
+      max_cells: 4,
+      cells: lines.map((l) => l.snapshot()),
+    });
+  emit();
+  const timer = setInterval(() => {
+    for (let i = 0; i < sub; i++) for (const l of lines) l.step(dt);
+    emit();
   }, 1000 / hz);
   return () => clearInterval(timer);
 }

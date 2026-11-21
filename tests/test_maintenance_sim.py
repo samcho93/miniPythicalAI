@@ -26,11 +26,11 @@ def test_scheduler_is_reproducible_and_respects_weights() -> None:
 def test_random_maintenance_point_ramps_and_is_resolved_by_maintenance(plant: Plant) -> None:
     p = plant
     rt = p.runtime
-    rt.maintenance = MaintenanceScheduler(
+    rt.cells[1].maintenance = MaintenanceScheduler(
         conf={**DEFAULTS, "enabled": True, "first_after_min": 0.2, "mean_interval_min": 0.5,
               "min_gap_min": 0.2, "max_severity": [0.8, 0.8], "ramp_min": [1.0, 1.0],
               "types": {"pad_contamination": 1.0}},
-        inject=rt._inject_planned, rng=np.random.default_rng(1))
+        inject=lambda point: rt._inject_planned(1, point), rng=np.random.default_rng(1))
     start_line(p)
     p.runtime.advance(20)
     faults = p.client.get("/sim/faults").json()

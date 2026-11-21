@@ -863,3 +863,240 @@ tbody tr:hover {
   padding-left: 18px;
   font-size: 13px;
 }
+
+/* ---------------------------------------------------------------- 설비(셀) 선택 · 색상 */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.seg > button {
+  border: 0;
+  border-radius: 0;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  padding: 4px 10px;
+}
+.seg > button:last-child {
+  border-right: 0;
+}
+.seg > button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+.cell-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cell-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cell-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.cell-tab.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.cell-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  vertical-align: -1px;
+}
+.cell-tag {
+  --product: #eef0f2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(20, 26, 34, 0.78);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cell-tag.focused {
+  background: var(--accent);
+}
+.cell-tag i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--product);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+}
+
+/* ---------------------------------------------------------------- 연동 그래프 */
+.flow-graph {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.flow-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.flow-scroll {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  max-height: 640px;
+}
+.flow-node rect:first-child {
+  fill: var(--panel);
+  stroke-width: 1.5;
+}
+.flow-node {
+  cursor: pointer;
+  outline: none;
+}
+.flow-node:focus rect:first-child,
+.flow-node:hover rect:first-child {
+  stroke-width: 3;
+}
+.flow-node.dim {
+  opacity: 0.3;
+}
+.flow-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  fill: var(--text);
+}
+.flow-sub {
+  font-size: 11px;
+  fill: var(--muted);
+}
+.flow-edge path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  color: var(--muted);
+}
+.flow-edge.on path {
+  stroke: var(--accent);
+  color: var(--accent);
+}
+.flow-edge.off path {
+  opacity: 0.18;
+}
+.flow-edge text {
+  font-size: 11px;
+  fill: var(--accent);
+  paint-order: stroke;
+  stroke: var(--panel-2);
+  stroke-width: 3px;
+}
+
+/* ---------------------------------------------------------------- 설비 배정 간트 */
+.alloc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.alloc-row,
+.alloc-axis {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.alloc-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+}
+.alloc-label small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.alloc-track {
+  position: relative;
+  height: 30px;
+  background: var(--panel-2);
+  border-radius: 6px;
+}
+.alloc-axis .alloc-track {
+  height: 16px;
+  background: transparent;
+}
+.alloc-axis .alloc-track span {
+  position: absolute;
+  top: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+  transform: translateX(-2px);
+  white-space: nowrap;
+}
+.alloc.compact .alloc-track {
+  height: 22px;
+}
+.alloc-job {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.alloc-co {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  background: repeating-linear-gradient(
+    45deg,
+    var(--warn-bg),
+    var(--warn-bg) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  border-radius: 3px;
+}
+.alloc-shift {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+  border-left: 2px dashed var(--bad);
+}

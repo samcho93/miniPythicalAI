@@ -2,6 +2,7 @@
 // 서버 쪽 합성 카메라(services/simulator/factory_sim/camera.py)와 같은 장면을 라인 스냅샷으로 그립니다:
 // 벨트 직물 질감(엔코더와 함께 이동) · 링 조명 주변 감광 · 공작물 그림자/모서리 반사 · 초점 흐림 · 센서 잡음.
 // 검출 오버레이는 비전 서비스(annotate)와 같은 형식입니다.
+import { colorHex } from './cells';
 import type { LineConfig, LineSnapshot } from './types';
 
 export const CAM_W = 300;
@@ -102,6 +103,13 @@ function stamp(ctx: CanvasRenderingContext2D, text: string, ts: string) {
 }
 
 /** 카메라 A: 컨베이어 상부 하향 영상 + 검출 결과(회전 사각형, ID, 각도). */
+/** #rrggbb 밝기 조절 */
+function shade(hex: string, k: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * k)));
+  return `rgb(${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+
 export function drawCameraA(ctx: CanvasRenderingContext2D, snap: LineSnapshot, cfg: LineConfig) {
   const [x0, x1] = cfg.camera_a.fov_x;
   const [y0] = cfg.camera_a.fov_y;
@@ -131,8 +139,9 @@ export function drawCameraA(ctx: CanvasRenderingContext2D, snap: LineSnapshot, c
     ctx.shadowOffsetX = 2;
     ctx.shadowOffsetY = 2.5;
     const face = ctx.createLinearGradient(-len / 2, -wid / 2, len / 2, wid / 2);
-    face.addColorStop(0, '#dcdcd6');
-    face.addColorStop(1, '#c4c4be');
+    const base = w.color && w.color !== 'WHT' ? colorHex(w.color) : null;
+    face.addColorStop(0, base ? shade(base, 0.92) : '#dcdcd6');
+    face.addColorStop(1, base ? shade(base, 0.78) : '#c4c4be');
     ctx.fillStyle = face;
     ctx.fillRect(-len / 2, -wid / 2, len, wid);
     ctx.shadowColor = 'transparent';

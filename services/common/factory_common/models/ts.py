@@ -26,7 +26,7 @@ class PlcTagLog(Base):
 
     ts: Mapped[datetime] = ts_pk()
     tag: Mapped[str] = mapped_column(String(40), primary_key=True)
-    line_id: Mapped[str] = mapped_column(String(40))
+    line_id: Mapped[str] = mapped_column(String(40), primary_key=True)  # 설비(셀)마다 같은 태그
     value: Mapped[float]
 
 
@@ -82,7 +82,8 @@ class VisionDetection(Base):
 
     ts: Mapped[datetime] = ts_pk()
     track_id: Mapped[int] = mapped_column(primary_key=True)
-    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), index=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id"), primary_key=True,
+                                              index=True)  # 설비(셀)마다 트랙 번호가 따로
     line_id: Mapped[str] = mapped_column(String(40))
     x: Mapped[float]
     y: Mapped[float]

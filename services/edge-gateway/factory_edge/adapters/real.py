@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from factory_common.cells import eq_code
 from factory_edge.adapters.base import DeltaStatus, Frame, Image, SensorSample, UrStatus
 
 ALLOWED_DASHBOARD = {"load", "play", "pause", "stop", "programstate", "robotmode",
@@ -91,34 +92,35 @@ class OpenCvCamera:  # pragma: no cover - 실장비 필요
         self._encoder_source = encoder_source
 
     def grab(self) -> Frame | None:
-        import cv2
 
         ok, img = self._cap.read()
         if not ok:
             return None
         encoder = int(self._encoder_source()) if self._encoder_source else 0
-        gray = np.asarray(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), dtype=np.uint8)
-        return Frame(image=gray, encoder=encoder)
+        # 컬러 그대로 전달(검출은 채널 최댓값 사용 → 색상 제품도 검출)
+        return Frame(image=np.asarray(img, dtype=np.uint8), encoder=encoder)
 
 
 class PlcSummarySensors:
     """DAQ 없이 PLC 요약 레지스터(D300~)만 센서값으로 씁니다."""
 
+    # (PLC 태그, 설비 역할, 측정 항목) — 설비 코드는 셀 번호로 만듭니다(factory_common.cells)
     MAPPING = [
-        ("S_CONV_VIB", "CONV-01", "vib_rms"), ("S_CONV_CURRENT", "CONV-01", "current"),
-        ("S_CONV_TEMP", "CONV-01", "temp"), ("S_DELTA_CURRENT", "DELTA-01", "current"),
-        ("S_DELTA_TEMP", "DELTA-01", "temp"), ("S_VACUUM", "DELTA-01", "vacuum"),
-        ("S_AIR_PRESSURE", "AIR-01", "pressure"),
+        ("S_CONV_VIB", "CONV", "vib_rms"), ("S_CONV_CURRENT", "CONV", "current"),
+        ("S_CONV_TEMP", "CONV", "temp"), ("S_DELTA_CURRENT", "DELTA", "current"),
+        ("S_DELTA_TEMP", "DELTA", "temp"), ("S_VACUUM", "DELTA", "vacuum"),
+        ("S_AIR_PRESSURE", "AIR", "pressure"),
     ]
 
-    def __init__(self, read_tags: Any, plc_map: Any) -> None:
-        self._read, self._map = read_tags, plc_map
+    def __init__(self, read_tags: Any, plc_map: Any, cell: int = 1) -> None:
+        self._read, self._map, self._cell = read_tags, plc_map, cell
 
     def read(self) -> list[SensorSample]:
         tags = self._read()
         return [
-            SensorSample(eq, metric, tags[name] * self._map[name].scale, self._map[name].unit)
-            for name, eq, metric in self.MAPPING
+            SensorSample(eq_code(role, self._cell), metric, tags[name] * self._map[name].scale,
+                         self._map[name].unit)
+            for name, role, metric in self.MAPPING
         ]
 
     def vibration_window(self) -> tuple[str, int, NDArray[np.float32]] | None:

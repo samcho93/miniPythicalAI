@@ -31,6 +31,8 @@ class FaultInjectionEvent(Base):
     start_severity: Mapped[float | None]
     # 정비 오더 완료로 해소된 경우 그 정비 오더(정비 수행 = 라벨 종료)
     resolved_by_mo_id: Mapped[int | None] = mapped_column(ForeignKey("maintenance_order.id"))
+    # 블라인드 주입: 실습생이 알람 · 데이터로 찾아내야 하므로 해소 전까지 유형 · 강도를 화면에 숨김
+    blind: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class FeatureWindow(Base):
@@ -136,3 +138,41 @@ class LlmAdvice(Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     requested_by: Mapped[str] = mapped_column(String(80), default="system")
+
+
+class PdmAnalysis(Base):
+    """'AI 로 분석하기' 기록: 예지보전 DB(특징 · 추론 · 알람 · 정비 이력)를 요약해 설비 문제점을 진단.
+
+    AI 는 진단 · 권고만 합니다(불변 원칙 4). 입력 요약(context)과 결과를 함께 남겨 재현 · 평가합니다.
+    """
+
+    __tablename__ = "pdm_analysis"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = now_col(index=True)
+    scope: Mapped[dict[str, Any]] = mapped_column(JSON)  # 대상 설비 · 기간
+    provider: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20))  # OK / ERROR
+    context: Mapped[dict[str, Any]] = mapped_column(JSON)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # 구조화된 진단
+    note: Mapped[str | None] = mapped_column(Text)  # 사용자가 남긴 메모
+    error: Mapped[str | None] = mapped_column(String(400))
+    latency_ms: Mapped[int | None]
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    requested_by: Mapped[str] = mapped_column(String(80), default="system")
+
+
+class AiConversation(Base):
+    """AI 에이전트 대화(ERP · MES 도우미, AI 생산계획). 메시지는 순서대로 JSON 배열로 저장."""
+
+    __tablename__ = "ai_conversation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), index=True)  # ERP / MES / PLAN / PDM
+    title: Mapped[str] = mapped_column(String(200))
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+    created_at: Mapped[datetime] = now_col(index=True)
+    updated_at: Mapped[datetime] = now_col()

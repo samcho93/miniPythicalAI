@@ -42,9 +42,10 @@ def test_seed_is_idempotent(database: str) -> None:
         first = seed(db)
         second = seed(db)
         codes = db.scalars(select(Item.code).order_by(Item.code)).all()
-    assert first["item"] == 3 and first["order"] == 1
+    # 포장박스 1 + 색 5종 × (공작물 · 완제품), 수주 3건, 설비 4대 × 7 종
+    assert first["item"] == 11 and first["order"] == 3 and first["equipment"] == 28
     assert all(v == 0 for v in second.values())
-    assert codes == ["FG-BOX4", "PK-BOX", "WP-RECT"]
+    assert "FG-BOX4-RED" in codes and "WP-RECT-BLU" in codes and "PK-BOX" in codes
 
 
 def test_backend_serves_built_web_with_spa_fallback(tmp_path, database) -> None:  # type: ignore[no-untyped-def]

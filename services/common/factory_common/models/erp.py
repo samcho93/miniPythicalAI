@@ -1,8 +1,9 @@
 """ERP 테이블 (CLAUDE.md 6.1). 수량은 정수(개/박스)입니다."""
 
 from datetime import date, datetime
+from typing import Any
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from factory_common.models.base import Base, now_col
@@ -16,6 +17,10 @@ class Item(Base):
     name: Mapped[str] = mapped_column(String(120))
     item_type: Mapped[str] = mapped_column(String(20))  # enums.ItemType
     uom: Mapped[str] = mapped_column(String(10), default="EA")
+    color: Mapped[str | None] = mapped_column(String(10))  # 제품 색(cells.COLORS 키)
+    unit_cost: Mapped[int] = mapped_column(default=0)  # 원(표준원가 · 판매 단가 기준)
+    safety_stock: Mapped[int] = mapped_column(default=0)  # 안전재고
+    lead_time_days: Mapped[int] = mapped_column(default=0)  # 구매 · 생산 리드타임
     created_at: Mapped[datetime] = now_col()
 
 
@@ -45,6 +50,7 @@ class SalesOrder(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("customer.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), index=True)  # enums.OrderStatus
     due_date: Mapped[date | None] = mapped_column(Date)
+    priority: Mapped[int] = mapped_column(default=3)  # 1(긴급) ~ 5(낮음)
     created_at: Mapped[datetime] = now_col()
 
     lines: Mapped[list["SalesOrderLine"]] = relationship(
@@ -60,6 +66,7 @@ class SalesOrderLine(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("item.id"), index=True)
     qty: Mapped[int]
     shipped_qty: Mapped[int] = mapped_column(default=0)
+    unit_price: Mapped[int] = mapped_column(default=0)  # 원
 
     order: Mapped[SalesOrder] = relationship(back_populates="lines")
 
@@ -87,11 +94,37 @@ class InventoryTxn(Base):
     ts: Mapped[datetime] = now_col(index=True)
 
 
+class ProductionSchedule(Base):
+    """생산계획서(일자별 계획 문서): 계획 품목들 + 설비 배정안. 불러오기 · 편집 · 저장 · 확정 단위."""
+
+    __tablename__ = "production_schedule"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    schedule_no: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    plan_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)  # enums.ScheduleStatus
+    shift_hours: Mapped[float] = mapped_column(default=8.0)  # 설비 1대당 가용 시간
+    source: Mapped[str] = mapped_column(String(20), default="MANUAL")  # MANUAL/EXAMPLE/AI/IMPORT
+    allocation: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # 설비 배정안
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+    created_at: Mapped[datetime] = now_col()
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    plans: Mapped[list["ProductionPlan"]] = relationship(
+        back_populates="schedule", order_by="ProductionPlan.id")
+
+
 class ProductionPlan(Base):
     __tablename__ = "production_plan"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     plan_no: Mapped[str] = mapped_column(String(40), unique=True)
+    schedule_id: Mapped[int | None] = mapped_column(ForeignKey("production_schedule.id"),
+                                                    index=True)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    priority: Mapped[int] = mapped_column(default=3)
     sales_order_line_id: Mapped[int | None] = mapped_column(
         ForeignKey("sales_order_line.id"), index=True
     )
@@ -100,7 +133,37 @@ class ProductionPlan(Base):
     produced_qty: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String(20), index=True)  # enums.PlanStatus
     work_order_no: Mapped[str | None] = mapped_column(String(40), index=True)
+    # 설비 배정으로 나뉜 경우 작업지시 여러 건(첫 번째 = work_order_no)
+    work_order_nos: Mapped[list[str] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = now_col()
+
+    schedule: Mapped[ProductionSchedule | None] = relationship(back_populates="plans")
+
+
+class Supplier(Base):
+    __tablename__ = "supplier"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+
+
+class PurchaseOrder(Base):
+    """구매 발주(원자재 · 포장재 보충). 입고하면 재고가 늘어납니다(inventory_txn RECEIPT)."""
+
+    __tablename__ = "purchase_order"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    po_no: Mapped[str] = mapped_column(String(40), unique=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("supplier.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("item.id"), index=True)
+    qty: Mapped[int]
+    received_qty: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(20), index=True)  # enums.PurchaseStatus
+    due_date: Mapped[date | None] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(String(20), default="MANUAL")  # MANUAL / MRP
+    created_at: Mapped[datetime] = now_col()
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Shipment(Base):

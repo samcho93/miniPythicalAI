@@ -32,13 +32,16 @@ test('라인 3D 트윈이 목 스냅샷으로 렌더되고 공정이 진행된�
 
   // 박스에 공작물이 쌓이고(양품 증가) 장면 삼각형 수가 예산 안에 있어야 합니다.
   await expect.poll(() => counter(page, '양품'), { timeout: 60_000 }).toBeGreaterThanOrEqual(5);
+  // 예산: 설비(작업대) 1대당 20만 삼각형 이하. 목 모드 기본 2대.
+  const cells = await page.getByRole('tablist').getByRole('tab').count();
+  expect(cells).toBe(2);
   const stats = await twinStats(page);
   expect(stats!.triangles).toBeGreaterThan(500);
-  expect(stats!.triangles).toBeLessThan(200_000);
+  expect(stats!.triangles / cells).toBeLessThan(200_000);
   await page.screenshot({ path: shot('line-running') });
 
   // 프리셋 시점 + 장비 상세 패널(카메라 PiP 클릭 → 선택)
-  await page.getByRole('button', { name: 'UR 셀' }).click();
+  await page.getByRole('button', { name: 'UR 셀 #1' }).click();
   await page.waitForTimeout(1500);
   await page.screenshot({ path: shot('line-ur-cell') });
   await page.getByRole('button', { name: /카메라 A/ }).click();

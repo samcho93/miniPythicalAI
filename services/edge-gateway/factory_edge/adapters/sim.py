@@ -3,6 +3,7 @@
 import numpy as np
 from numpy.typing import NDArray
 
+from factory_common.cells import COLORS, eq_code
 from factory_common.lineconfig import PlcMap
 from factory_edge.adapters.base import DeltaStatus, Frame, Image, SensorSample, UrStatus
 from factory_sim.camera import (
@@ -103,27 +104,34 @@ class SimUrAdapter:
         return f"ok: {verb}"
 
 
+def _code(sim: FactorySim, role: str) -> str:
+    """셀 설정(cells.cell_config)의 설비 코드. line.yaml 단독이면 셀 1."""
+    codes = sim.cfg.get("equipment") or {}
+    return str(codes.get(role) or eq_code(role, int(sim.cfg.get("cell", 1))))
+
+
 class SimSensorAdapter:
     def __init__(self, sim: FactorySim) -> None:
         self.sim = sim
 
     def read(self) -> list[SensorSample]:
         s = self.sim.sensors
+        conv, delta, air = (_code(self.sim, r) for r in ("CONV", "DELTA", "AIR"))
         return [
-            SensorSample("CONV-01", "vib_rms", round(s.vib_rms, 4), "g"),
-            SensorSample("CONV-01", "current", round(s.conv_current, 3), "A"),
-            SensorSample("CONV-01", "temp", round(s.conv_temp, 2), "°C"),
-            SensorSample("DELTA-01", "current", round(s.delta_current, 3), "A"),
-            SensorSample("DELTA-01", "temp", round(s.delta_temp, 2), "°C"),
-            SensorSample("DELTA-01", "vacuum", round(s.vacuum_hold, 2), "kPa"),
-            SensorSample("DELTA-01", "pick_fail_rate", round(s.pick_fail_rate, 1), "%"),
-            SensorSample("AIR-01", "pressure", round(s.air_pressure, 4), "MPa"),
+            SensorSample(conv, "vib_rms", round(s.vib_rms, 4), "g"),
+            SensorSample(conv, "current", round(s.conv_current, 3), "A"),
+            SensorSample(conv, "temp", round(s.conv_temp, 2), "°C"),
+            SensorSample(delta, "current", round(s.delta_current, 3), "A"),
+            SensorSample(delta, "temp", round(s.delta_temp, 2), "°C"),
+            SensorSample(delta, "vacuum", round(s.vacuum_hold, 2), "kPa"),
+            SensorSample(delta, "pick_fail_rate", round(s.pick_fail_rate, 1), "%"),
+            SensorSample(air, "pressure", round(s.air_pressure, 4), "MPa"),
         ]
 
     def vibration_window(self) -> tuple[str, int, NDArray[np.float32]]:
         sim = self.sim
         wave = sim.sensors.vibration_window(sim.belt_v > 0, sim.severities())
-        return "CONV-01", sim.sensors.fs, wave
+        return _code(sim, "CONV"), sim.sensors.fs, wave
 
 
 class SimCameraA:
@@ -136,6 +144,7 @@ class SimCameraA:
         image = render_camera_a(
             sim.cfg["camera_a"], sim.cfg["workpiece"], pieces, sim.plc.on("CAM_LIGHT"), sim.rng,
             belt_travel_m=sim.belt_travel,
+            color_bgr=COLORS[sim.product_color].bgr if sim.product_color in COLORS else None,
         )
         return Frame(image=image, encoder=sim.encoder)
 

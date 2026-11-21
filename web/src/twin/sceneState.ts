@@ -1,5 +1,6 @@
 // LineSnapshot → 3D 장면 상태(위치·개수·표시 여부). React·three 와 무관한 순수 함수.
 import { deltaIk, urFk, type DeltaPose, type UrPose } from './kinematics';
+import { colorHex } from './cells';
 import type { LineConfig, LineSnapshot, PdmLevel, Vec3 } from './types';
 
 export interface PieceState {
@@ -7,6 +8,7 @@ export interface PieceState {
   pos: Vec3;
   yaw: number; // rad, +Z 축 회전
   targeted: boolean;
+  hex: string; // 공작물 색
 }
 
 export interface SceneState {
@@ -29,6 +31,8 @@ export interface SceneState {
   crate: { visible: boolean; pos: Vec3; stack: Vec3[]; full: boolean; shipping: boolean };
   /** 벨트 표면 이동 거리(m) — 텍스처 오프셋용 */
   beltTravel: number;
+  /** 생산 중 제품 색(표시용 hex) */
+  productHex: string;
   running: boolean;
 }
 
@@ -45,6 +49,7 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
     pos: [w.x, w.y, pieceZ],
     yaw: deg2rad(w.theta_deg),
     targeted: w.state === 'TARGETED',
+    hex: colorHex(w.color ?? snap.product?.color),
   }));
 
   const effector: Vec3 = [snap.delta.x, snap.delta.y, snap.delta.z];
@@ -125,6 +130,7 @@ export function toSceneState(snap: LineSnapshot, cfg: LineConfig): SceneState {
     },
     line: snap.line,
     beltTravel: snap.conveyor.encoder / cfg.conveyor.encoder_counts_per_m,
+    productHex: snap.product?.hex ?? colorHex(null),
     running: snap.conveyor.running,
   };
 }

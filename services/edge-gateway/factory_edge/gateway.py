@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from factory_common.bus import EventBus, topic
+from factory_common.cells import COLORS, ROLES, color_of_item, eq_code
 from factory_common.lineconfig import LineConfig, PlcMap
 from factory_common.twin import (
     ERROR_TEXT,
@@ -33,6 +34,7 @@ from factory_common.twin import (
     LineSnapshot,
     LineStatus,
     PdmState,
+    ProductInfo,
     SensorValue,
     UrState,
     Workpiece,
@@ -129,13 +131,19 @@ class Gateway:
         self.seq = 0
         self.tags: dict[str, int] = adapters.plc.read_all()
         self._prev_tags = dict(self.tags)
-        self.lots = LotFlow(run_id=self.origin.strftime("%y%m%d%H%M%S"))
+        # LOT 번호에 설비 번호를 넣어 설비끼리 겹치지 않게: CR-<시작시각>-<설비>-0001
+        self.lots = LotFlow(run_id=f"{self.origin:%y%m%d%H%M%S}-{int(cfg.get('cell', 1))}")
         self.events: deque[dict[str, Any]] = deque(maxlen=300)
         self.sensor_values: list[SensorValue] = []
         self.pdm_provider: Callable[[], PdmState] = PdmState
         self.camera_jpeg: dict[str, bytes] = {}
         self.vision_metrics: dict[str, float] = {}
         self.work_order_no: str | None = None
+        self.product_item: str | None = None  # 생산 중 완제품 품목(색상)
+        self.cell = int(cfg.get("cell", 1))
+        # 역할 → 설비 코드(셀별). line.yaml 단독 실행 시에는 셀 1 코드
+        self.codes: dict[str, str] = dict(cfg.get("equipment") or
+                                          {role: eq_code(role, self.cell) for role in ROLES})
         cam = cfg["camera_a"]
         piece = cfg["workpiece"]
         self.detector = PickDetector(load_calibration(cam["calibration"]),
@@ -169,7 +177,28 @@ class Gateway:
             raise ValueError(f"허용되지 않은 명령: {name}")
         with self.lock:
             self.hw.plc.write(COMMANDS[name], True)
-            self._event("COMMAND", "LINE-01", f"상위 명령 전달: {name}")
+            self._event("COMMAND", self.codes["LINE"], f"상위 명령 전달: {name}")
+
+    def set_product(self, item_code: str | None) -> None:
+        """생산 품목(색상) 지정: 작업오더 시작 시 MES 연동이 호출합니다. 시뮬레이터는 공급 색을 바꿉니다."""
+        color = color_of_item(item_code)
+        with self.lock:
+            if item_code == self.product_item:
+                return
+            self.product_item = item_code
+            if self.hw.sim is not None:
+                self.hw.sim.product_color = color
+            if item_code:
+                name = COLORS[color].name_ko if color else item_code
+                self._event("PRODUCT", self.codes["LINE"], f"생산 품목 전환: {item_code} ({name})")
+
+    def product(self) -> ProductInfo | None:
+        color = color_of_item(self.product_item)
+        if not self.product_item or color is None:
+            return None
+        c = COLORS[color]
+        return ProductInfo(item_code=self.product_item, color=color, color_name=c.name_ko,
+                           hex=c.hex)
 
     def set_pdm_level(self, level: int) -> None:
         """AI 권고 단계(0 정상/1 주의/2 위험)를 PLC 에 전달합니다. 정지 판단은 PLC 가 합니다."""
@@ -296,20 +325,20 @@ class Gateway:
         ):
             state = LINE_STATE_CODES.get(cur["LINE_STATE"], "IDLE")
             err = ERROR_TEXT.get(cur["ERROR_CODE"], f"에러 {cur['ERROR_CODE']}")
-            self._event("STATE", "LINE-01", f"라인 상태: {state}" + (f" ({err})" if err else ""),
+            self._event("STATE", self.codes["LINE"], f"설비 상태: {state}" + (f" ({err})" if err else ""),
                         state=state, error_code=cur["ERROR_CODE"], error_text=err)
         if cur["BOX_STEP"] == 2 and prev.get("BOX_STEP") == 1:
             box = self.lots.close_box()
-            self._event("BOX_FULL", "DELTA-01", f"박스 만재: {box['lot_no']}", box=box)
+            self._event("BOX_FULL", self.codes["DELTA"], f"박스 만재: {box['lot_no']}", box=box)
         if cur["CRATE_COUNT"] > prev.get("CRATE_COUNT", 0) and self.lots.waiting_boxes:
             box = self.lots.waiting_boxes.popleft()
             self.lots.crate_boxes.append(box)
-            self._event("BOX_LOADED", "UR3-01",
+            self._event("BOX_LOADED", self.codes["UR3"],
                         f"UR 적재 완료: {box['lot_no']} ({cur['CRATE_COUNT']}/"
                         f"{cur['CRATE_TARGET']})", box=box)
         if cur["CRATES_SHIPPED"] > prev.get("CRATES_SHIPPED", 0):
             crate = self.lots.ship_crate()
-            self._event("CRATE_SHIPPED", "LINE-01",
+            self._event("CRATE_SHIPPED", self.codes["LINE"],
                         f"적재함 출고: {crate['lot_no']} (박스 {len(crate['boxes'])}개)",
                         crate=crate, defect_total=cur["CNT_DEFECT"])
 
@@ -337,9 +366,9 @@ class Gateway:
         for s in samples:
             values.append(SensorValue(equipment_code=s.equipment_code, metric=s.metric,
                                       value=s.value, unit=s.unit))
-        values.append(SensorValue(equipment_code="UR3-01", metric="current_max",
+        values.append(SensorValue(equipment_code=self.codes["UR3"], metric="current_max",
                                   value=round(max(ur.joint_currents), 3), unit="A"))
-        values.append(SensorValue(equipment_code="UR3-01", metric="temp_max",
+        values.append(SensorValue(equipment_code=self.codes["UR3"], metric="temp_max",
                                   value=round(max(ur.joint_temps), 2), unit="°C"))
         for sv in values:
             self.bus.publish(topic(self.line_id, "sensor", sv.equipment_code, sv.metric), {
@@ -349,19 +378,19 @@ class Gateway:
         for key in self.pdm_purposes():
             pp = PURPOSES[key]
             if pp.metric in self.vision_metrics:
-                values.append(SensorValue(equipment_code=pp.equipment_code, metric=pp.metric,
+                values.append(SensorValue(equipment_code=self.codes[pp.role], metric=pp.metric,
                                           value=round(self.vision_metrics[pp.metric], 2),
                                           unit=pp.unit))
         self.sensor_values = values
         d = self.hw.delta.get_state()
         state = LINE_STATE_CODES.get(self.tags["LINE_STATE"], "IDLE")
-        self.bus.publish(topic(self.line_id, "robot", "UR3-01", "state"), {
-            "ts": ts, "equipment_code": "UR3-01", "state": ur.program_state, "safety": ur.safety,
+        self.bus.publish(topic(self.line_id, "robot", self.codes["UR3"], "state"), {
+            "ts": ts, "equipment_code": self.codes["UR3"], "state": ur.program_state, "safety": ur.safety,
             "joints": ur.joints, "tcp": None, "currents": ur.joint_currents,
             "temps": ur.joint_temps,
         })
-        self.bus.publish(topic(self.line_id, "robot", "DELTA-01", "state"), {
-            "ts": ts, "equipment_code": "DELTA-01", "state": d.state, "safety": state,
+        self.bus.publish(topic(self.line_id, "robot", self.codes["DELTA"], "state"), {
+            "ts": ts, "equipment_code": self.codes["DELTA"], "state": d.state, "safety": state,
             "joints": None, "tcp": [d.x, d.y, d.z], "currents": None, "temps": None,
         })
 
@@ -391,7 +420,7 @@ class Gateway:
             shown = thermal_to_color(img) if purpose.thermal else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
             ok, jpg = cv2.imencode(".jpg", shown, [cv2.IMWRITE_JPEG_QUALITY, 80])
             self.bus.publish(topic(self.line_id, "vision", "pdm", key), {
-                "ts": ts, "equipment_code": purpose.equipment_code, "target": key,
+                "ts": ts, "equipment_code": self.codes[purpose.role], "target": key,
                 "metrics": {purpose.metric_key: value},
                 "jpeg_b64": base64.b64encode(jpg.tobytes()).decode() if ok else None,
             })
@@ -461,8 +490,12 @@ class Gateway:
             for sv in self.sensor_values
         ]
         delta_state = d.state if d.state != "HOLDING" else "TO_PLACE"
+        product = self.product()
+        if product is not None:
+            pieces = [p.model_copy(update={"color": product.color}) for p in pieces]
         return LineSnapshot(
-            ts=self.now(), seq=self.seq, line_id=self.line_id,
+            ts=self.now(), seq=self.seq, line_id=self.line_id, cell_no=self.cell,
+            product=product, work_order_no=self.work_order_no,
             hw_mode="real" if self.hw_mode == "real" else "sim",
             line=LineStatus(
                 state=state, error_code=t["ERROR_CODE"],

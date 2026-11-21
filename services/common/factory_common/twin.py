@@ -73,6 +73,7 @@ class Workpiece(BaseModel):
     y: float
     theta_deg: float
     state: Literal["TRACKED", "TARGETED"] = "TRACKED"
+    color: str | None = None  # 제품 색(factory_common.cells.COLORS 키), None = 흰색
 
 
 class DeltaState(BaseModel):
@@ -134,10 +135,22 @@ class PdmState(BaseModel):
     alerts: list[PdmAlertBrief] = Field(default_factory=list)
 
 
+class ProductInfo(BaseModel):
+    """설비가 지금 생산 중인 완제품(색상)."""
+
+    item_code: str
+    color: str  # WHT / RED / YEL / GRN / BLU
+    color_name: str
+    hex: str
+
+
 class LineSnapshot(BaseModel):
     ts: datetime
     seq: int = 0
     line_id: str = "line1"
+    cell_no: int = 1  # 설비 번호(1~4)
+    product: ProductInfo | None = None
+    work_order_no: str | None = None
     hw_mode: Literal["sim", "real"] = "sim"
     line: LineStatus = Field(default_factory=LineStatus)
     conveyor: ConveyorState = Field(default_factory=ConveyorState)
@@ -148,3 +161,23 @@ class LineSnapshot(BaseModel):
     crate: CrateState = Field(default_factory=CrateState)
     sensors: list[SensorValue] = Field(default_factory=list)
     pdm: PdmState = Field(default_factory=PdmState)
+
+
+class CellBrief(BaseModel):
+    """설비(셀) 구성 정보: 활성 여부 · 생산 제품 · 배치 위치."""
+
+    cell_no: int
+    line_id: str
+    active: bool
+    state: LineState = "IDLE"
+    product: ProductInfo | None = None
+    work_order_no: str | None = None
+
+
+class FactorySnapshot(BaseModel):
+    """공장 전체(활성 설비 전부) 스냅샷 — WS `/api/line/ws` 가 보냅니다."""
+
+    ts: datetime
+    cell_count: int
+    max_cells: int
+    cells: list[LineSnapshot] = Field(default_factory=list)

@@ -20,9 +20,25 @@ class WorkOrder(Base):
     good_qty: Mapped[int] = mapped_column(default=0)
     defect_qty: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String(20), index=True)  # enums.WorkOrderStatus
+    cell_no: Mapped[int | None] = mapped_column(index=True)  # 배정 설비(1~4), None = 미배정
+    seq: Mapped[int] = mapped_column(default=0)  # 설비 내 작업 순서
+    priority: Mapped[int] = mapped_column(default=3)
+    planned_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    planned_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = now_col()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LineCell(Base):
+    """설비(셀) 구성: 몇 대를 쓸지(active). 셀 수 변경 API 가 갱신합니다."""
+
+    __tablename__ = "line_cell"
+
+    cell_no: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    active: Mapped[bool] = mapped_column(default=False)
+    product_item_code: Mapped[str | None] = mapped_column(String(40))  # 마지막 생산 품목(색)
+    updated_at: Mapped[datetime] = now_col()
 
 
 class Lot(Base):

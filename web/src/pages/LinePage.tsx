@@ -1,43 +1,57 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Card, ConfirmDialog, ErrorNote, Field, ToneBadge } from '../components/ui';
-import { del, errorMessage, get, post } from '../lib/api';
+import { del, errorMessage, get, post, put } from '../lib/api';
 import { fmtNum, fmtTime, label, statusMeta } from '../lib/format';
 import { useAction, useEmbed, useFlag, usePageVisible } from '../lib/hooks';
+import {
+  cellConfig,
+  cellLayout,
+  eqCode,
+  equipmentName,
+  MAX_CELLS,
+  parseCode,
+  type Role,
+} from '../twin/cells';
 import { DEFAULT_LINE_CONFIG, mergeLineConfig } from '../twin/config';
-import { isWebglAvailable, TwinScene, VIEW_PRESETS, type EquipmentLabel } from '../twin/Scene';
+import {
+  isWebglAvailable,
+  TwinScene,
+  VIEW_PRESETS,
+  type EquipmentLabel,
+  type SceneCell,
+} from '../twin/Scene';
 import { equipmentLevel } from '../twin/sceneState';
 import { CAM_H, CAM_W, drawCameraA, drawCameraB } from '../twin/syntheticCamera';
 import type { LineConfig, LineSnapshot, PdmLevel, SensorValue } from '../twin/types';
-import { useLineSnapshots, type ConnStatus } from '../twin/useLineSnapshots';
+import { useFactorySnapshots, type ConnStatus } from '../twin/useLineSnapshots';
 
-const EQUIPMENT_NAMES: Record<string, string> = {
-  'CONV-01': '공급 컨베이어',
-  'DELTA-01': '델타 로봇',
-  'UR3-01': 'UR3 협동로봇',
-  'CAM-A': '카메라 A (공작물 검출)',
-  'CAM-B': '카메라 B (예지보전)',
-  'AIR-01': '공압 유닛',
-};
+/** 라벨을 보여 줄 설비 역할(셀마다) */
+const LABEL_ROLES: Role[] = ['CONV', 'DELTA', 'UR3', 'CAMA', 'CAMB', 'AIR'];
 
 const sensorText = (s: SensorValue) =>
   `${label(s.metric)} ${fmtNum(s.value, Math.abs(s.value) < 10 ? 2 : 1)} ${s.unit}`;
 
-function buildLabels(snap: LineSnapshot | null): Record<string, EquipmentLabel> {
+function buildLabels(cells: LineSnapshot[]): Record<string, EquipmentLabel> {
   const out: Record<string, EquipmentLabel> = {};
-  for (const code of Object.keys(EQUIPMENT_NAMES)) {
-    const level: PdmLevel = snap ? equipmentLevel(snap, code) : 'NORMAL';
-    const sensors = snap?.sensors.filter((s) => s.equipment_code === code) ?? [];
-    const alert = snap?.pdm.alerts.find((a) => a.equipment_code === code);
-    out[code] = {
-      title: code,
-      lines: sensors.slice(0, 3).map(sensorText),
-      level,
-      bubble: alert?.message,
-    };
+  for (const snap of cells) {
+    for (const role of LABEL_ROLES) {
+      const code = eqCode(role, snap.cell_no ?? 1);
+      const level: PdmLevel = equipmentLevel(snap, code);
+      const sensors = snap.sensors.filter((s) => s.equipment_code === code);
+      const alert = snap.pdm.alerts.find((a) => a.equipment_code === code);
+      out[code] = {
+        title: code,
+        lines: sensors.slice(0, 3).map(sensorText),
+        level,
+        bubble: alert?.message,
+      };
+    }
   }
   return out;
 }
+
+const roleOf = (code: string): Role | null => parseCode(code)?.role ?? null;
 
 // ---------------------------------------------------------------- 연결 상태
 function ConnBadge({ status, lagMs }: { status: ConnStatus; lagMs: number | null }) {
@@ -87,22 +101,41 @@ const COMMANDS = [
 ] as const;
 type CommandId = (typeof COMMANDS)[number]['id'];
 
-function CommandPanel({ snap, disabled }: { snap: LineSnapshot | null; disabled: boolean }) {
+function CommandPanel(props: {
+  snap: LineSnapshot | null;
+  disabled: boolean;
+  cell: number;
+  cellCount: number;
+}) {
+  const { snap, disabled, cell } = props;
   const [pending, setPending] = useState<CommandId | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const target = all ? 0 : cell;
   const send = useAction(
     (command: CommandId) =>
-      post<{ accepted: boolean; command: string; audit_id: number }>('/api/line/commands', {
-        command,
-        confirm: true,
-      }),
+      post<{ accepted: boolean; command: string; cells: number[]; audit_id: number }>(
+        '/api/line/commands',
+        { command, confirm: true, cell: target },
+      ),
     [],
-    (r) => setDone(`명령 접수: ${r.command} (감사 로그 #${r.audit_id})`),
+    (r) =>
+      setDone(`명령 접수: ${r.command} → 설비 #${r.cells.join(', #')} (감사 로그 #${r.audit_id})`),
   );
   const cmd = COMMANDS.find((c) => c.id === pending);
   const real = snap?.hw_mode === 'real';
   return (
     <Card title="상위 명령">
+      {props.cellCount > 1 && (
+        <div className="seg" role="radiogroup" aria-label="명령 대상" style={{ marginBottom: 8 }}>
+          <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>
+            설비 #{cell}
+          </button>
+          <button type="button" aria-pressed={all} onClick={() => setAll(true)}>
+            전체 설비 ({props.cellCount}대)
+          </button>
+        </div>
+      )}
       <div className="cmd-row">
         {COMMANDS.map((c) => (
           <button
@@ -129,7 +162,7 @@ function CommandPanel({ snap, disabled }: { snap: LineSnapshot | null; disabled:
       <ErrorNote message={send.error} />
       <ConfirmDialog
         open={pending !== null}
-        title={`${cmd?.label ?? ''} 명령을 보낼까요?`}
+        title={`${all ? '전체 설비' : `설비 #${cell}`}에 ${cmd?.label ?? ''} 명령을 보낼까요?`}
         confirmLabel={`${cmd?.label ?? ''} 전송`}
         danger={cmd !== undefined && 'danger' in cmd}
         onCancel={() => setPending(null)}
@@ -242,7 +275,7 @@ function SensorPanel({ snap }: { snap: LineSnapshot }) {
       {[...groups.entries()].map(([code, list]) => (
         <div key={code} style={{ marginBottom: 6 }}>
           <strong className="small">
-            {EQUIPMENT_NAMES[code] ?? code} <Badge code={equipmentLevel(snap, code)} />
+            {equipmentName(code)} <Badge code={equipmentLevel(snap, code)} />
           </strong>
           <dl className="kv">
             {list.map((s) => (
@@ -317,8 +350,8 @@ function JointRow(props: { i: number; q: number; cur?: number; temp?: number }) 
 interface Fault {
   id: number;
   equipment_code: string;
-  fault_type: string;
-  severity: number;
+  fault_type: string | null;
+  severity: number | null;
   started_at: string;
   ended_at: string | null;
   source?: string;
@@ -332,42 +365,43 @@ const IO_SIGNALS = [
   { id: 'ur_protective', okText: 'UR 보호정지: 없음', badText: 'UR 보호정지: 발생' },
 ];
 
-function SimPanel() {
+function SimPanel({ cell }: { cell: number }) {
   const faults = useQuery({
     queryKey: ['sim-faults'],
     queryFn: () => get<Fault[]>('/sim/faults'),
     refetchInterval: 3000,
   });
   const io = useQuery({
-    queryKey: ['sim-io'],
-    queryFn: () => get<Record<string, boolean>>('/sim/io'),
+    queryKey: ['sim-io', cell],
+    queryFn: () => get<Record<string, boolean>>(`/sim/io?cell=${cell}`),
     refetchInterval: 3000,
   });
   const plan = useQuery({
-    queryKey: ['sim-maintenance-plan'],
+    queryKey: ['sim-maintenance-plan', cell],
     queryFn: () =>
       get<{ enabled: boolean; next_in_s: number | null; generated: number }>(
-        '/sim/maintenance-plan',
+        `/sim/maintenance-plan?cell=${cell}`,
       ),
     refetchInterval: 5000,
   });
   const [form, setForm] = useState({ fault_type: 'bearing', severity: 0.6, duration_s: 120 });
   const inject = useAction(
     (f: typeof form) =>
-      post('/sim/faults', { ...f, duration_s: f.duration_s > 0 ? f.duration_s : null }),
+      post('/sim/faults', { ...f, cell, duration_s: f.duration_s > 0 ? f.duration_s : null }),
     ['sim-faults'],
   );
   const end = useAction((id: number) => del(`/sim/faults/${id}`), ['sim-faults']);
   const setIo = useAction(
-    (a: { signal: string; value: boolean }) => post('/sim/io', a),
+    (a: { signal: string; value: boolean }) => post('/sim/io', { ...a, cell }),
     ['sim-io'],
   );
-  const active = (faults.data ?? []).filter((f) => !f.ended_at);
+  const mine = (f: Fault) => parseCode(f.equipment_code)?.cell === cell;
+  const active = (faults.data ?? []).filter((f) => !f.ended_at && mine(f));
   // ur_protective 만 true 가 "발생"이고, 나머지는 true 가 "정상"입니다.
   const isOk = (id: string, v: boolean) => (id === 'ur_protective' ? !v : v);
 
   return (
-    <Card title="시뮬레이터 (실습용)">
+    <Card title={`시뮬레이터 (실습용) · 설비 #${cell}`}>
       {faults.isError && !faults.data ? (
         <p className="state state-error">⚠ 연결 끊김 — {errorMessage(faults.error)}</p>
       ) : (
@@ -434,11 +468,11 @@ function SimPanel() {
               {active.map((f) => (
                 <li key={f.id}>
                   <ToneBadge tone="warn" icon="▲">
-                    {label(f.fault_type)}
+                    {f.fault_type ? label(f.fault_type) : '비공개 고장'}
                   </ToneBadge>
                   <span className="grow small">
                     {f.source === 'scheduled' ? '무작위 열화 · ' : ''}
-                    {f.equipment_code} · 강도 {f.severity.toFixed(1)}
+                    {f.equipment_code} · 강도 {f.severity === null ? '?' : f.severity.toFixed(1)}
                     {f.ramp_s ? `(${Math.round(f.ramp_s / 60)}분에 걸쳐)` : ''} ·{' '}
                     {fmtTime(f.started_at)}
                   </span>
@@ -486,22 +520,15 @@ interface CameraInfo {
   stream_url: string;
   snapshot_url: string;
 }
-const DEFAULT_CAMERAS: CameraInfo[] = [
-  {
-    id: 'a',
-    name: '카메라 A · 검출',
-    equipment_code: 'CAM-A',
-    stream_url: '/api/line/cameras/a/stream',
-    snapshot_url: '/api/line/cameras/a/snapshot',
-  },
-  {
-    id: 'b',
-    name: '카메라 B · 예지보전',
-    equipment_code: 'CAM-B',
-    stream_url: '/api/line/cameras/b/stream',
-    snapshot_url: '/api/line/cameras/b/snapshot',
-  },
-];
+function defaultCameras(cell: number): CameraInfo[] {
+  return (['a', 'b'] as const).map((id) => ({
+    id,
+    name: `${id === 'a' ? '카메라 A · 검출' : '카메라 B · 예지보전'} #${cell}`,
+    equipment_code: eqCode(id === 'a' ? 'CAMA' : 'CAMB', cell),
+    stream_url: `/api/line/cameras/${id}/stream?cell=${cell}`,
+    snapshot_url: `/api/line/cameras/${id}/snapshot?cell=${cell}`,
+  }));
+}
 
 /** 목 모드 · 정적 데모: 라인 스냅샷으로 그린 합성 카메라 영상. */
 function SyntheticCamera(props: {
@@ -584,9 +611,11 @@ function DetailPanel(props: {
   onClose: () => void;
 }) {
   const { code, snap } = props;
+  const cellNo = parseCode(code)?.cell ?? 1;
+  const role = roleOf(code);
   const events = useQuery({
-    queryKey: ['line-events'],
-    queryFn: () => get<LineEvent[]>('/api/line/events?limit=50'),
+    queryKey: ['line-events', cellNo],
+    queryFn: () => get<LineEvent[]>(`/api/line/events?limit=50&cell=${cellNo}`),
     refetchInterval: 5000,
     enabled: !props.mock,
   });
@@ -597,7 +626,7 @@ function DetailPanel(props: {
     <Card
       title={
         <>
-          {EQUIPMENT_NAMES[code] ?? code} <span className="muted small">{code}</span>{' '}
+          {equipmentName(code)} <span className="muted small">{code}</span>{' '}
           {snap && <Badge code={equipmentLevel(snap, code)} />}
         </>
       }
@@ -614,7 +643,7 @@ function DetailPanel(props: {
             <p className="state">데이터 없음</p>
           ) : (
             <dl className="kv">
-              {code === 'CONV-01' && (
+              {role === 'CONV' && (
                 <>
                   <dt>운전</dt>
                   <dd>{snap.conveyor.running ? '▶ 운전' : '■ 정지'}</dd>
@@ -624,7 +653,7 @@ function DetailPanel(props: {
                   <dd>{snap.workpieces.length}</dd>
                 </>
               )}
-              {code === 'DELTA-01' && (
+              {role === 'DELTA' && (
                 <>
                   <dt>동작</dt>
                   <dd>{snap.delta.state}</dd>
@@ -639,7 +668,7 @@ function DetailPanel(props: {
                   </dd>
                 </>
               )}
-              {code === 'UR3-01' && (
+              {role === 'UR3' && (
                 <>
                   <dt>프로그램</dt>
                   <dd>
@@ -656,7 +685,7 @@ function DetailPanel(props: {
               {sensors.map((s) => (
                 <SensorRow key={s.metric} s={s} />
               ))}
-              {sensors.length === 0 && !['CONV-01', 'DELTA-01', 'UR3-01'].includes(code) && (
+              {sensors.length === 0 && !['CONV', 'DELTA', 'UR3'].includes(role ?? '') && (
                 <>
                   <dt>센서</dt>
                   <dd>없음</dd>
@@ -738,6 +767,93 @@ function NoWebglFallback({ snap, cfg }: { snap: LineSnapshot | null; cfg: LineCo
   );
 }
 
+// ---------------------------------------------------------------- 설비 선택 · 대수
+function CellBar(props: {
+  cells: LineSnapshot[];
+  focus: number;
+  onFocus: (n: number) => void;
+  count: number;
+  mock: boolean;
+  onMockCount: (n: number) => void;
+}) {
+  const qc = useQueryClient();
+  const [want, setWant] = useState<number | null>(null);
+  const change = useAction(
+    (count: number) => put('/api/line/cells', { count, confirm: true }),
+    ['line-cells'],
+    () => void qc.invalidateQueries({ queryKey: ['line-cameras'] }),
+  );
+  return (
+    <div className="cell-bar" role="group" aria-label="설비 선택">
+      <div className="cell-tabs" role="tablist">
+        {props.cells.map((c) => {
+          const no = c.cell_no ?? 1;
+          const st = statusMeta(c.line.state);
+          return (
+            <button
+              key={no}
+              type="button"
+              role="tab"
+              aria-selected={no === props.focus}
+              className={no === props.focus ? 'cell-tab active' : 'cell-tab'}
+              onClick={() => props.onFocus(no)}
+              title={c.product ? `${c.product.item_code} 생산 중` : '생산 품목 없음'}
+            >
+              <i
+                className="swatch"
+                style={{ background: c.product?.hex ?? 'transparent' }}
+                aria-hidden="true"
+              />
+              <span>설비 #{no}</span>
+              <span className={`badge tone-${st.tone}`}>
+                {st.icon} {st.label}
+              </span>
+              {c.product && <span className="muted small">{c.product.color_name}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <div className="cell-count">
+        <span className="muted small">설비 대수</span>
+        <div className="seg" role="radiogroup" aria-label="설비 대수">
+          {Array.from({ length: MAX_CELLS }, (_, i) => i + 1).map((n) => (
+            <button
+              key={n}
+              type="button"
+              aria-pressed={n === props.count}
+              disabled={change.pending}
+              onClick={() => (props.mock ? props.onMockCount(n) : setWant(n))}
+            >
+              {n}대
+            </button>
+          ))}
+        </div>
+      </div>
+      <ErrorNote message={change.error} />
+      <ConfirmDialog
+        open={want !== null}
+        title={`사용할 설비를 ${want ?? ''}대로 바꿀까요?`}
+        confirmLabel="변경"
+        onCancel={() => setWant(null)}
+        onConfirm={() => {
+          if (want) change.run(want);
+          setWant(null);
+        }}
+      >
+        <p>
+          설비 수에 맞춰 3D 화면이 자동으로 다시 배치되고, MES 작업지시는 사용 중인 설비에만
+          배정됩니다.
+        </p>
+        {want !== null && want < props.count && (
+          <p className="state-error">
+            ⚠ 줄일 설비(#{want + 1} 이후)가 운전 중이면 변경되지 않습니다. 먼저 정지하세요.
+          </p>
+        )}
+      </ConfirmDialog>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- 페이지
 export default function LinePage() {
   const embed = useEmbed();
@@ -745,6 +861,7 @@ export default function LinePage() {
   const low = useFlag('quality', 'low');
   const noWebgl = useFlag('nowebgl');
   const visible = usePageVisible();
+  const [mockCells, setMockCells] = useState(2);
 
   const cfgQuery = useQuery({
     queryKey: ['line-config'],
@@ -756,21 +873,55 @@ export default function LinePage() {
     () => (cfgQuery.data ? mergeLineConfig(cfgQuery.data) : DEFAULT_LINE_CONFIG),
     [cfgQuery.data],
   );
+
+  const feed = useFactorySnapshots(cfg, mock, mockCells);
+  const factory = feed.latest;
+  const cellSnaps = useMemo(() => factory?.cells ?? [], [factory]);
+  const count = factory?.cell_count ?? (mock ? mockCells : 1);
+  const [focus, setFocus] = useState(1);
+  const focusNo = cellSnaps.some((c) => (c.cell_no ?? 1) === focus) ? focus : 1;
+  const snap = cellSnaps.find((c) => (c.cell_no ?? 1) === focusNo) ?? null;
+
+  // 설비 수 → 자동 배치(설비 번호 순)
+  const cellNos = useMemo(
+    () =>
+      cellSnaps.length
+        ? cellSnaps.map((c) => c.cell_no ?? 1).sort((a, b) => a - b)
+        : Array.from({ length: count }, (_, i) => i + 1),
+    [cellSnaps, count],
+  );
+  const cellKey = cellNos.join(',');
+  const urSafety = cellSnaps.map((c) => c.ur.safety).join(',');
+  const sceneCells: SceneCell[] = useMemo(() => {
+    const places = cellLayout(cellNos.length, cfg);
+    return cellNos.map((no, i) => ({
+      no,
+      cfg: cellConfig(cfg, no),
+      place: places[i]!,
+      urSafety: cellSnaps.find((c) => c.cell_no === no)?.ur.safety ?? 'UNKNOWN',
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cellKey, cfg, urSafety]);
+  const focusCfg = useMemo(() => cellConfig(cfg, focusNo), [cfg, focusNo]);
+
   const cameras = useQuery({
-    queryKey: ['line-cameras'],
-    queryFn: () => get<CameraInfo[]>('/api/line/cameras'),
+    queryKey: ['line-cameras', focusNo],
+    queryFn: () => get<CameraInfo[]>(`/api/line/cameras?cell=${focusNo}`),
     enabled: !mock,
     staleTime: 60_000,
   });
-  const cameraList = cameras.data?.length ? cameras.data : DEFAULT_CAMERAS;
+  const cameraList = cameras.data?.length ? cameras.data : defaultCameras(focusNo);
 
-  const feed = useLineSnapshots(cfg, mock);
-  const snap = feed.latest;
   const [selected, setSelected] = useState<string | null>(null);
-  const [preset, setPreset] = useState(VIEW_PRESETS[0]!);
+  const [preset, setPreset] = useState(VIEW_PRESETS[cellNos.length > 1 ? 0 : 1]!);
   const [token, setToken] = useState(0);
-  const labels = useMemo(() => buildLabels(snap), [snap]);
+  const labels = useMemo(() => buildLabels(cellSnaps), [cellSnaps]);
   const webgl = useMemo(() => !noWebgl && isWebglAvailable(), [noWebgl]);
+  const focusOn = (n: number) => {
+    setFocus(n);
+    setSelected(null);
+    if (preset.scope !== 'factory') setToken((t) => t + 1);
+  };
 
   return (
     <div className={embed ? 'line-layout embed' : 'line-layout'}>
@@ -786,15 +937,28 @@ export default function LinePage() {
             )}
           </div>
         )}
+        <CellBar
+          cells={cellSnaps}
+          focus={focusNo}
+          onFocus={focusOn}
+          count={count}
+          mock={mock}
+          onMockCount={setMockCells}
+        />
         {webgl ? (
           <div className="twin" data-testid="twin">
             <TwinScene
               cfg={cfg}
-              bufferRef={feed.bufferRef}
+              cells={sceneCells}
+              focus={focusNo}
+              buffersRef={feed.buffersRef}
               labels={labels}
-              urSafety={snap?.ur.safety ?? 'UNKNOWN'}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={(code) => {
+                setSelected(code);
+                const c = code ? parseCode(code)?.cell : undefined;
+                if (c && c !== focusNo) setFocus(c);
+              }}
               preset={preset}
               presetToken={token}
               low={low}
@@ -811,7 +975,7 @@ export default function LinePage() {
                     setToken((t) => t + 1);
                   }}
                 >
-                  {p.label}
+                  {p.scope === 'factory' ? p.label : `${p.label} #${focusNo}`}
                 </button>
               ))}
             </div>
@@ -825,17 +989,17 @@ export default function LinePage() {
             </div>
             {!snap && (
               <div className="twin-overlay bottom-left">
-                <span className="chip">데이터 없음 — 라인 상태를 기다리는 중</span>
+                <span className="chip">데이터 없음 — 설비 상태를 기다리는 중</span>
               </div>
             )}
             <div className="pip-row">
               {cameraList.map((cam) => (
                 <CameraPip
-                  key={cam.id}
+                  key={`${focusNo}-${cam.id}`}
                   cam={cam}
                   mock={mock}
                   snap={snap}
-                  cfg={cfg}
+                  cfg={focusCfg}
                   active={selected === cam.equipment_code}
                   onSelect={() =>
                     setSelected(selected === cam.equipment_code ? null : cam.equipment_code)
@@ -848,7 +1012,12 @@ export default function LinePage() {
           <NoWebglFallback snap={snap} cfg={cfg} />
         )}
         {selected && (
-          <DetailPanel code={selected} snap={snap} mock={mock} onClose={() => setSelected(null)} />
+          <DetailPanel
+            code={selected}
+            snap={cellSnaps.find((c) => c.cell_no === parseCode(selected)?.cell) ?? snap}
+            mock={mock}
+            onClose={() => setSelected(null)}
+          />
         )}
         {!selected && !embed && (
           <p className="muted small" style={{ margin: 0 }}>
@@ -859,9 +1028,10 @@ export default function LinePage() {
 
       <aside className="side">
         {!webgl && <ConnBadge status={feed.status} lagMs={feed.lagMs} />}
-        <CommandPanel snap={snap} disabled={mock} />
+        <CommandPanel snap={snap} disabled={mock} cell={focusNo} cellCount={cellNos.length} />
         {snap ? (
           <>
+            <ProductPanel snap={snap} />
             <StatusPanel snap={snap} cfg={cfg} />
             <SensorPanel snap={snap} />
             <PendantPanel snap={snap} />
@@ -873,8 +1043,32 @@ export default function LinePage() {
             </p>
           </Card>
         )}
-        {snap?.hw_mode === 'sim' && !mock && <SimPanel />}
+        {snap?.hw_mode === 'sim' && !mock && <SimPanel cell={focusNo} />}
       </aside>
     </div>
+  );
+}
+
+/** 지금 생산 중인 품목(색) · 작업지시 */
+function ProductPanel({ snap }: { snap: LineSnapshot }) {
+  const p = snap.product;
+  return (
+    <Card title={`생산 · 설비 #${snap.cell_no ?? 1}`}>
+      <dl className="kv">
+        <dt>품목</dt>
+        <dd>
+          {p ? (
+            <>
+              <i className="swatch" style={{ background: p.hex }} aria-hidden="true" />{' '}
+              {p.item_code} ({p.color_name})
+            </>
+          ) : (
+            '배정된 품목 없음'
+          )}
+        </dd>
+        <dt>작업지시</dt>
+        <dd>{snap.work_order_no ?? '없음(대기)'}</dd>
+      </dl>
+    </Card>
   );
 }

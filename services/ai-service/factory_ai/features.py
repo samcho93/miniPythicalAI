@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from factory_common.cells import PDM_ROLES, cell_line_id, cell_of, eq_code, role_of
 from factory_common.db import as_utc
 from factory_common.models import (
     Equipment,
@@ -25,7 +26,6 @@ from factory_common.models import (
 )
 from factory_common.objstore import ObjectStore
 
-TARGET_EQUIPMENT = ("CONV-01", "DELTA-01")
 BANDS = ((0, 50), (50, 200), (200, 500), (500, 1000))
 # 고장 종료 직후 잔류 영향(모터 잔열, 최근 20회 픽 실패율, 10초 주기 비전 값)이 남는 구간.
 # "normal" 과 섞이지 않도록 "recovery" 로 라벨링하고 학습·평가에서 제외합니다.
@@ -65,13 +65,18 @@ def _floor(ts: datetime, window_s: float) -> datetime:
 def extract_features(
     db: Session, store: ObjectStore, line_id: str, until: datetime, window_s: float
 ) -> int:
-    """until 이전에 끝나는 새 윈도우를 모두 처리하고 생성한 윈도우 수를 돌려줍니다."""
+    """until 이전에 끝나는 새 윈도우를 모두 처리하고 생성한 윈도우 수를 돌려줍니다.
+
+    대상: 모든 설비(셀)의 컨베이어 · 델타(factory_common.cells.PDM_ROLES). line_id 는 하위 호환용이며
+    윈도우에는 설비가 속한 셀의 line_id 를 기록합니다. 원시 데이터가 없는 셀은 건너뜁니다.
+    """
     eq_ids = {e.code: e.id for e in db.scalars(select(Equipment))}
     created = 0
-    for code in TARGET_EQUIPMENT:
-        if code not in eq_ids:
+    for code in sorted(eq_ids):
+        cell = cell_of(code)
+        if role_of(code) not in PDM_ROLES or cell is None:
             continue
-        created += _extract_one(db, store, line_id, code, eq_ids, until, window_s)
+        created += _extract_one(db, store, cell_line_id(cell), code, eq_ids, until, window_s)
     db.commit()
     return created
 
@@ -97,7 +102,9 @@ def _extract_one(
     end_all = start + step * int((until - start) / step)
 
     # 구간 원시 데이터를 한 번에 읽어 윈도우로 나눕니다.
-    related = [eq_id] + ([eq_ids["AIR-01"]] if code == "DELTA-01" and "AIR-01" in eq_ids else [])
+    role, cell = role_of(code), cell_of(code) or 1
+    air = eq_code("AIR", cell)
+    related = [eq_id] + ([eq_ids[air]] if role == "DELTA" and air in eq_ids else [])
     readings = db.execute(
         select(SensorReading.ts, SensorReading.equipment_id, SensorReading.metric,
                SensorReading.value, SensorReading.cond_speed, SensorReading.cond_running,
@@ -110,7 +117,7 @@ def _extract_one(
                VibrationWindow.cond_speed)
         .where(VibrationWindow.equipment_id == eq_id, VibrationWindow.ts >= start,
                VibrationWindow.ts < end_all)
-    ).all() if code == "CONV-01" else []
+    ).all() if role == "CONV" else []
     vis_events = db.execute(
         select(VisionPdmEvent.ts, VisionPdmEvent.metrics)
         .where(VisionPdmEvent.equipment_id == eq_id, VisionPdmEvent.ts < end_all)
@@ -160,7 +167,7 @@ def _window_features(
     for r in rows:
         key = r.metric if r.equipment_id == eq_id else f"air_{r.metric}"
         by_metric[key].append(float(r.value))
-        if code == "CONV-01" and (r.cond_speed or 0) > 0:
+        if role_of(code) == "CONV" and (r.cond_speed or 0) > 0:
             # 컨베이어 구동 중 값만 따로 모아 운전조건 차이(정지 구간 혼입)를 줄입니다.
             by_metric[f"{key}@run"].append(float(r.value))
     cond = {
@@ -178,7 +185,7 @@ def _window_features(
         if as_utc(ts) < window_end and metrics:
             latest_vis.update({k: v for k, v in metrics.items() if v is not None})
     feats: dict[str, float]
-    if code == "CONV-01":
+    if role_of(code) == "CONV":
         run_current = by_metric.get("current@run") or by_metric.get("current", [0.0])
         feats = {"current_mean": float(np.mean(run_current)),
                  "current_std": float(np.std(run_current)),
