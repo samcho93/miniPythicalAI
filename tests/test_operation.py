@@ -3,7 +3,7 @@
 from tests.test_line_e2e import Plant, start_line
 
 
-def _state(p: Plant, cell: int = 1) -> dict:  # type: ignore[type-arg]
+def _state(p: Plant, cell: int = 1) -> dict:
     return p.client.get("/api/line/state", params={"cell": cell}).json()
 
 
