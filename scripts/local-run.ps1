@@ -10,7 +10,7 @@
    4) DB 준비(마이그레이션 + 기준정보). 모든 데이터는 data\ 폴더(SQLite · 이미지 · 파형 · 모델)
    5) 통합 서버 실행(API + 화면 + 시뮬레이터, 한 포트) → 브라우저로 /all 열기. 끄려면 Ctrl+C
 
-  사용: run.bat [포트] [-Lan] [-Rebuild] [-NoLaunch]
+  사용: run.bat [포트] [-Lan] [-Rebuild] [-NoLaunch]   (기본 포트 9845, 사용 중이면 9846~9865)
         -Lan       같은 네트워크의 다른 PC(강의실)에서도 접속 허용(0.0.0.0)
         -Rebuild   웹 화면을 다시 빌드
         -NoLaunch  설치 · 준비만 하고 서버는 띄우지 않음(점검용, MINIFACTORY_NO_LAUNCH=1 과 같음)
@@ -251,10 +251,10 @@ function Test-PortFree([int]$p) {
   catch { return $false }
 }
 if ($Port -eq 0) {
-  $Port = 8000
+  $Port = 9845
   if (-not (Test-PortFree $Port)) {
-    $Port = (8100..8120 | Where-Object { Test-PortFree $_ } | Select-Object -First 1)
-    if (-not $Port) { Fail '8000, 8100~8120 에 빈 포트가 없습니다.' }
+    $Port = (9846..9865 | Where-Object { Test-PortFree $_ } | Select-Object -First 1)
+    if (-not $Port) { Fail '9845~9865 에 빈 포트가 없습니다.' }
   }
 } elseif (-not (Test-PortFree $Port)) { Fail "포트 $Port 가 사용 중입니다." }
 $env:PORT = "$Port"
