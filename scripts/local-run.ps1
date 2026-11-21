@@ -265,9 +265,13 @@ Write-Host "    데이터: $Root\data   끄려면 이 창에서 Ctrl+C" -Foregro
 if ($Lan) { Write-Host '    -Lan: 같은 네트워크의 다른 PC 에서 http://<이 PC의 IP>:' $Port ' 로 접속(방화벽 허용 필요)' }
 if ($NoLaunch) { Write-Host "    점검 모드: 실행은 건너뜁니다(포트 $Port)"; exit 0 }
 
-# 서버가 준비되면 브라우저를 엽니다(별도 숨김 프로세스).
-$open = "for(`$i=0;`$i -lt 90;`$i++){try{Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 '$url/health/ready'|Out-Null;Start-Process '$url/all';break}catch{Start-Sleep 1}}"
+# 서버가 준비되면 기본 브라우저로 /all 을 엽니다(별도 숨김 프로세스, 최대 3분 대기).
+# 준비 확인은 127.0.0.1 로 합니다: Windows PowerShell 은 localhost 를 IPv6(::1)로 먼저 시도하는데
+# 서버는 IPv4(127.0.0.1)에서만 받으므로, localhost 로 확인하면 매번 시간 초과가 나 브라우저가 열리지 않았습니다.
+$readyUrl = "http://127.0.0.1:$Port/health/ready"
+$open = "for(`$i=0;`$i -lt 180;`$i++){try{Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 '$readyUrl'|Out-Null;Start-Process '$url/all';break}catch{Start-Sleep 1}}"
 if ($env:MINIFACTORY_NO_BROWSER -ne '1') {
+  Write-Host "    서버가 준비되면 브라우저가 자동으로 열립니다: $url/all" -ForegroundColor Green
   Start-Process -WindowStyle Hidden powershell -ArgumentList '-NoProfile', '-Command', $open | Out-Null
 }
 & $venvPy -m uvicorn factory_app.main:app --host $hostAddr --port $Port
