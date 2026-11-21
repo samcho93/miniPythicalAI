@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { getActor, setActor } from './lib/api';
+import { resetDemo } from './demo/backend';
 import { DEMO } from './lib/demo';
 import { useEmbed, useTheme } from './lib/hooks';
 import { AllPage } from './pages/AllPage';
@@ -61,8 +62,20 @@ export function App() {
       )}
       {DEMO && !embed && (
         <p className="demo-banner" role="note">
-          ⓘ 정적 데모입니다. 백엔드(ERP·MES·라인 API)가 연결되어 있지 않아 라인 3D 는 브라우저 안의
-          시뮬레이션 데이터로 움직이고, 대시보드·ERP·MES 는 &ldquo;연결 끊김&rdquo;으로 표시됩니다.
+          ⓘ 정적 데모입니다. 서버 없이 브라우저 안의 데모 백엔드로 동작합니다 — 라인 시뮬레이션이
+          돌면서 MES 실적 · LOT · ERP 출고가 실제처럼 쌓이고, 데이터는 이 브라우저에만 저장됩니다.{' '}
+          <button
+            type="button"
+            className="linklike"
+            onClick={() => {
+              if (window.confirm('데모 데이터를 처음 상태로 되돌릴까요?')) {
+                resetDemo();
+                window.location.reload();
+              }
+            }}
+          >
+            데모 데이터 초기화
+          </button>
         </p>
       )}
       <main>

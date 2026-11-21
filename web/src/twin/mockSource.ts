@@ -18,6 +18,18 @@ interface Segment {
   onEnd?: () => void;
 }
 
+/** 작고 빠른 결정적 난수 생성기(mulberry32). */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 const UR_HOME = [0, -1.57, -1.2, -1.94, 1.57, 0];
 
 export class MockLine {
@@ -57,7 +69,14 @@ export class MockLine {
   private readonly pickQ: number[];
   private readonly pickAboveQ: number[];
 
-  constructor(private readonly cfg: LineConfig) {
+  /** 공급 위치·각도용 난수. seed 를 주면 결정적(같은 seed·같은 스텝이면 같은 상태)입니다. */
+  private readonly rand: () => number;
+
+  constructor(
+    private readonly cfg: LineConfig,
+    seed?: number,
+  ) {
+    this.rand = seed === undefined ? Math.random : mulberry32(seed);
     this.deltaPos = [...cfg.delta.home];
     this.deltaFrom = [...cfg.delta.home];
     this.deltaTarget = [...cfg.delta.home];
@@ -94,6 +113,16 @@ export class MockLine {
     return this.stationState === 'FILLING';
   }
 
+  /** 시뮬레이션 경과 시간(초) */
+  get time(): number {
+    return this.t;
+  }
+
+  /** 지금까지 출고된 적재함 수 */
+  get cratesShipped(): number {
+    return this.counters.crates_shipped;
+  }
+
   step(dt: number): void {
     const { cfg } = this;
     this.t += dt;
@@ -104,12 +133,12 @@ export class MockLine {
       this.encoderM += v * dt;
       for (const p of this.pieces) p.x += v * dt;
       if (this.encoderM >= this.nextSpawnAt) {
-        this.nextSpawnAt = this.encoderM + cfg.workpiece.feed_pitch_m * (0.8 + Math.random() * 0.4);
+        this.nextSpawnAt = this.encoderM + cfg.workpiece.feed_pitch_m * (0.8 + this.rand() * 0.4);
         this.pieces.push({
           id: this.nextId++,
           x: cfg.camera_a.fov_x[0] + 0.02,
-          y: (Math.random() * 2 - 1) * 0.05,
-          theta_deg: Math.round((Math.random() * 180 - 90) * 10) / 10,
+          y: (this.rand() * 2 - 1) * 0.05,
+          theta_deg: Math.round((this.rand() * 180 - 90) * 10) / 10,
           state: 'TRACKED',
         });
         this.counters.infeed++;

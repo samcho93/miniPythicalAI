@@ -747,3 +747,12 @@ tbody tr:hover {
   background: var(--warn-bg);
   border-bottom: 1px solid var(--border);
 }
+.demo-banner .linklike {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

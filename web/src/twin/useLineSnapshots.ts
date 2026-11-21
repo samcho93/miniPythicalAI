@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { parseTs } from '../lib/format';
 import { pushSnapshot, type TimedSnapshot } from './interpolate';
+import { startDemoSource } from '../demo/line';
+import { DEMO } from '../lib/demo';
 import { startMockSource } from './mockSource';
 import type { LineConfig, LineSnapshot } from './types';
 
@@ -36,7 +38,8 @@ export function useLineSnapshots(cfg: LineConfig, mock: boolean): LineFeed {
 
     if (mock) {
       setStatus('mock');
-      stop = startMockSource(cfg, onSnapshot);
+      // 정적 데모: 데모 백엔드와 같은 공용 라인(대시보드 · MES · ERP 숫자와 일치)
+      stop = DEMO ? startDemoSource(onSnapshot) : startMockSource(cfg, onSnapshot);
     } else {
       let ws: WebSocket | null = null;
       let retry: ReturnType<typeof setTimeout> | undefined;

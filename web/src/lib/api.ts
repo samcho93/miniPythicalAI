@@ -1,4 +1,8 @@
 // 백엔드 호출 공통. 변경 요청에는 X-Actor(요청자) 헤더를 붙입니다.
+// 정적 데모 빌드(VITE_DEMO=1)에서는 /api · /sim 요청을 브라우저 안의 데모 백엔드(demo/backend.ts)가 처리합니다.
+import { DemoHttpError, demoRequest } from '../demo/backend';
+import { DEMO } from './demo';
+
 const ACTOR_KEY = 'factory.actor';
 
 export function getActor(): string {
@@ -40,6 +44,15 @@ function detailText(body: unknown, fallback: string): string {
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
+  if (DEMO && (path.startsWith('/api/') || path.startsWith('/sim/'))) {
+    try {
+      const body = typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+      return demoRequest(method, path, body) as T;
+    } catch (e) {
+      if (e instanceof DemoHttpError) throw new ApiError(e.status, e.message);
+      throw e;
+    }
+  }
   const headers = new Headers(init.headers);
   if (init.body !== undefined) headers.set('Content-Type', 'application/json');
   if (method !== 'GET') headers.set('X-Actor', encodeURIComponent(getActor()));
