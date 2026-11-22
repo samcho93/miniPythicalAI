@@ -1,0 +1,52 @@
+{
+  "format": "minifactory.mes-master.v1",
+  "title": "미니팩토리 MES 기준정보 예시 (작업장 · 라우팅 · 근무 달력 · 검사 계획)",
+  "plant": { "code": "MF01", "name": "미니팩토리 실습 공장" },
+  "work_centers": {
+    "template": "WC-{role}-{cell:02d}",
+    "cells": [1, 2, 3, 4],
+    "roles": [
+      { "role": "FEED", "name": "공급 컨베이어 투입", "capacity_per_hour": 520 },
+      { "role": "VISION", "name": "카메라 A 공작물 검출", "capacity_per_hour": 1800 },
+      { "role": "PICK", "name": "델타 로봇 픽 · 포장", "capacity_per_hour": 440 },
+      { "role": "LOAD", "name": "UR3 적재함 적재", "capacity_per_hour": 600 },
+      { "role": "SHIP", "name": "적재함 출하 · 검사", "capacity_per_hour": 800 }
+    ]
+  },
+  "routings": [
+    {
+      "code": "RT-BOX4",
+      "name": "4구 박스 포장 표준 공정",
+      "items": ["FG-BOX4-*"],
+      "operations": [
+        { "op_no": 10, "name": "공작물 투입", "role": "FEED", "std_time_s": 6.9 },
+        { "op_no": 20, "name": "비전 검출", "role": "VISION", "std_time_s": 2.0 },
+        { "op_no": 30, "name": "델타 픽 · 박스 포장(4개)", "role": "PICK", "std_time_s": 8.2 },
+        { "op_no": 40, "name": "UR3 적재함 적재", "role": "LOAD", "std_time_s": 6.0 },
+        { "op_no": 50, "name": "출하 검사 · 적재함 출고", "role": "SHIP", "std_time_s": 4.5 }
+      ]
+    }
+  ],
+  "shift_calendar": {
+    "code": "CAL-1SHIFT",
+    "name": "주간 1교대 (월~금)",
+    "workdays": [1, 2, 3, 4, 5],
+    "shifts": [
+      { "code": "D", "name": "주간", "start": "08:30", "end": "17:30",
+        "breaks": [ { "start": "12:00", "end": "13:00" } ] }
+    ]
+  },
+  "inspection_plans": [
+    {
+      "code": "QP-BOX4-CRATE",
+      "name": "적재함 출하 검사",
+      "items": ["FG-BOX4-*"],
+      "scope": "CRATE",
+      "characteristics": [
+        { "code": "BOXES", "name": "적재함 박스 수(용량 이하)", "kind": "BOXES_PER_CRATE", "lower": 1, "upper": 5, "unit": "box" },
+        { "code": "PCS", "name": "박스당 공작물 수", "kind": "PIECES_PER_BOX", "lower": 4, "upper": 4, "unit": "ea" },
+        { "code": "NG", "name": "불량률(픽 실패)", "kind": "DEFECT_RATE", "upper": 0.15, "unit": "ratio" }
+      ]
+    }
+  ]
+}

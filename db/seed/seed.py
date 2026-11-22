@@ -108,6 +108,10 @@ def seed(db: Session, today: date | None = None) -> dict[str, int]:
             created["order"] += 1
 
     db.commit()
+    # MES 기준정보(작업장 · 라우팅 · 근무 달력 · 검사 계획)가 비어 있으면 예시 파일로 채웁니다.
+    from mes_api.routers.master_data import ensure_default_master
+
+    ensure_default_master(db)
     return created
 
 

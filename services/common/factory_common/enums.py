@@ -82,3 +82,25 @@ class MaintenanceStatus(StrEnum):
     OPEN = "OPEN"
     IN_PROGRESS = "IN_PROGRESS"
     CLOSED = "CLOSED"
+
+
+class ProductionOrderStatus(StrEnum):
+    """ERP 생산오더(SAP PP 의 생산오더에 해당)."""
+
+    CREATED = "CREATED"  # 생성(계획 → 오더)
+    RELEASED = "RELEASED"  # 릴리스: 자재 가용성 확인 · 예약 후 MES 로 내려보냄
+    IN_PROCESS = "IN_PROCESS"  # MES 실적 확인이 들어오는 중
+    TECO = "TECO"  # 기술적 완료(목표 수량 확인)
+    CLOSED = "CLOSED"  # 마감
+    CANCELLED = "CANCELLED"
+
+
+class OperationStatus(StrEnum):
+    WAITING = "WAITING"
+    RUNNING = "RUNNING"
+    DONE = "DONE"
+
+
+class InspectionDecision(StrEnum):
+    ACCEPT = "ACCEPT"  # 합격 → 가용 재고 입고 · 출고 가능
+    REJECT = "REJECT"  # 불합격 → 출고 보류

@@ -32,12 +32,13 @@ export const GROUPS: Record<string, { col: number; color: string; name: string }
   PP: { col: 2, color: '#2f6fd6', name: '생산계획(ERP)' },
   PO: { col: 0, color: '#0f8a8a', name: '구매(ERP)' },
   ITEM: { col: 1, color: '#0f8a8a', name: '자재 재고(ERP)' },
-  WO: { col: 3, color: '#7a4fd1', name: '작업지시(MES)' },
-  CELL: { col: 4, color: '#2fae5b', name: '설비' },
-  LOT: { col: 5, color: '#7a4fd1', name: 'LOT(MES)' },
-  SH: { col: 6, color: '#2f6fd6', name: '출고(ERP)' },
-  ALERT: { col: 5, color: '#d9822b', name: '예지보전 알람' },
-  MO: { col: 6, color: '#7a4fd1', name: '정비 오더(MES)' },
+  PRO: { col: 3, color: '#1d4fa8', name: '생산오더(ERP)' },
+  WO: { col: 4, color: '#7a4fd1', name: '작업지시(MES)' },
+  CELL: { col: 5, color: '#2fae5b', name: '설비' },
+  LOT: { col: 6, color: '#7a4fd1', name: 'LOT · 검사(MES)' },
+  SH: { col: 7, color: '#2f6fd6', name: '출고(ERP)' },
+  ALERT: { col: 6, color: '#d9822b', name: '예지보전 알람' },
+  MO: { col: 7, color: '#7a4fd1', name: '정비 오더(MES)' },
 };
 
 const NODE_W = 152;

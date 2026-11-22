@@ -9,6 +9,8 @@ import { useAction, useEmbed } from '../lib/hooks';
 import { COLORS, colorOfItem, equipmentName, parseCode } from '../twin/cells';
 import { ModuleNav } from './ErpPage';
 import { DispatchBoard } from './mes/Dispatch';
+import { MesMasterModule } from './mes/MesMaster';
+import { MesOrdersModule } from './mes/MesOrders';
 import { IntegrationGraph } from './shared/IntegrationGraph';
 
 interface WorkOrder {
@@ -892,6 +894,7 @@ function MaintenanceTab() {
 }
 
 const MODULES = [
+  { id: 'pro', label: '생산오더 · 공정', icon: '⚑' },
   { id: 'dispatch', label: '디스패치 보드', icon: '▦' },
   { id: 'wo', label: '작업지시', icon: '▤' },
   { id: 'results', label: '생산 실적', icon: '✔' },
@@ -899,6 +902,7 @@ const MODULES = [
   { id: 'quality', label: '품질', icon: '◎' },
   { id: 'equipment', label: '설비 · 알람', icon: '⚙' },
   { id: 'maintenance', label: '정비 · 예지보전', icon: '🔧' },
+  { id: 'master', label: '기준정보 · 가져오기', icon: '⇩' },
   { id: 'graph', label: 'ERP↔MES 연동', icon: '⇄' },
 ] as const;
 type ModuleId = (typeof MODULES)[number]['id'];
@@ -927,7 +931,9 @@ export function MesPage() {
             ✦ AI 로 생산계획 구성하기
           </Link>
         </div>
+        {m === 'pro' && <MesOrdersModule />}
         {m === 'dispatch' && <DispatchBoard />}
+        {m === 'master' && <MesMasterModule />}
         {m === 'wo' && <WorkOrdersTab />}
         {m === 'results' && <ResultsTab />}
         {m === 'lots' && <LotsTab />}

@@ -146,9 +146,10 @@ def test_orders_to_schedule_to_cells_to_shipment(plant: Plant) -> None:
 
     g = c.get("/api/integration/graph", params={"view": "modules"}).json()
     assert {n["id"] for n in g["nodes"]} >= {"erp.plan", "mes.wo", "plant.cells", "ai.pdm"}
-    assert any(e["source"] == "erp.plan" and e["target"] == "mes.wo" for e in g["edges"])
+    edges = {(e["source"], e["target"]) for e in g["edges"]}
+    assert {("erp.plan", "erp.pro"), ("erp.pro", "mes.wo"), ("mes.result", "erp.pro")} <= edges
     d = c.get("/api/integration/graph", params={"view": "documents"}).json()
     groups = {n["group"] for n in d["nodes"]}
-    assert {"SO", "PS", "PP", "WO", "CELL", "LOT", "SH"} <= groups
+    assert {"SO", "PS", "PP", "PRO", "WO", "CELL", "LOT", "SH"} <= groups
     edges = {(e["source"].split(":")[0], e["target"].split(":")[0]) for e in d["edges"]}
-    assert {("SO", "PP"), ("PP", "WO"), ("WO", "CELL"), ("LOT", "SH")} <= edges
+    assert {("SO", "PP"), ("PP", "PRO"), ("PRO", "WO"), ("WO", "CELL"), ("LOT", "SH")} <= edges

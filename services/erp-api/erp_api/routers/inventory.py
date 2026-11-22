@@ -16,6 +16,7 @@ from factory_common.models import (
     Inventory,
     InventoryTxn,
     Item,
+    ProductionConfirmation,
     ProductionPlan,
     ProductionSchedule,
 )
@@ -95,6 +96,14 @@ def production_receipt(body: ProductionReceipt, db: DbDep, actor: ActorDep) -> R
             InventoryTxn.ref_no == body.lot_no,
         )
     )
+    if already is None:  # 생산오더 실적 확인으로 이미 입고된 LOT 도 중복으로 봅니다
+        conf = db.scalar(select(ProductionConfirmation).where(
+            ProductionConfirmation.lot_no == body.lot_no))
+        if conf is not None:
+            current = db.scalar(select(Inventory.qty_on_hand).where(
+                Inventory.item_id == item.id)) or 0
+            return ReceiptOut(lot_no=body.lot_no, item_code=item.code, qty=conf.yield_qty,
+                              qty_on_hand=current, duplicate=True)
     if already is not None:
         current = db.scalar(select(Inventory.qty_on_hand).where(Inventory.item_id == item.id)) or 0
         return ReceiptOut(

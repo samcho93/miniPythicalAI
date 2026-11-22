@@ -25,6 +25,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** 서버 응답 본문(구조화된 오류: 예) detail.code = MATERIAL_SHORTAGE) */
+    public readonly body: unknown = null,
   ) {
     super(message);
   }
@@ -34,6 +36,8 @@ function detailText(body: unknown, fallback: string): string {
   if (body && typeof body === 'object' && 'detail' in body) {
     const d = (body as { detail: unknown }).detail;
     if (typeof d === 'string') return d;
+    if (d && typeof d === 'object' && 'message' in d)
+      return String((d as { message: unknown }).message);
     if (Array.isArray(d))
       return d
         .map((e) => (e && typeof e === 'object' && 'msg' in e ? String(e.msg) : String(e)))
@@ -76,7 +80,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       resp.status >= 500
         ? `서버 오류 (${resp.status})`
         : `요청을 처리할 수 없습니다 (${resp.status})`;
-    throw new ApiError(resp.status, detailText(body, fallback));
+    throw new ApiError(resp.status, detailText(body, fallback), body);
   }
   return body as T;
 }

@@ -9,7 +9,9 @@ import { useAction, useEmbed } from '../lib/hooks';
 import { COLORS, colorOfItem } from '../twin/cells';
 import { MaterialsModule } from './erp/Materials';
 import { ErpOverview } from './erp/Overview';
+import { ProductionOrdersModule } from './erp/ProductionOrders';
 import { SchedulesModule } from './erp/Schedules';
+import { DataImport } from './shared/DataImport';
 import { IntegrationGraph } from './shared/IntegrationGraph';
 
 interface Item {
@@ -616,10 +618,12 @@ const MODULES = [
   { id: 'overview', label: '개요', icon: '▦' },
   { id: 'orders', label: '영업 · 수주', icon: '₩' },
   { id: 'plans', label: '생산계획 · 배정', icon: '▤' },
+  { id: 'pro', label: '생산오더', icon: '⚑' },
   { id: 'materials', label: '자재(MRP) · 구매', icon: '⛁' },
   { id: 'inventory', label: '재고', icon: '▣' },
   { id: 'shipments', label: '출고', icon: '⇪' },
   { id: 'master', label: '기준정보', icon: '⚙' },
+  { id: 'data', label: '데이터 가져오기', icon: '⇩' },
   { id: 'graph', label: 'ERP↔MES 연동', icon: '⇄' },
 ] as const;
 type ModuleId = (typeof MODULES)[number]['id'];
@@ -675,6 +679,16 @@ export function ErpPage() {
         {m === 'overview' && <ErpOverview go={go} />}
         {m === 'orders' && <OrdersTab go={go} />}
         {m === 'plans' && <SchedulesModule />}
+        {m === 'pro' && <ProductionOrdersModule />}
+        {m === 'data' && (
+          <DataImport
+            base="/api/erp/data"
+            domain="ERP"
+            exportName="erp_master.export.json"
+            invalidate={['erp-items', 'erp-orders', 'erp-inventory', 'erp-summary', 'erp-mrp']}
+            intro="기준정보(품목 · BOM · 고객 · 공급사 · 기초 재고)와 수요(고객 수주)를 파일로 가져옵니다. 예시 파일로 시작하거나 같은 형식(minifactory.erp-master.v1)의 JSON 을 올리세요. 먼저 검증 결과를 보고 「적용」합니다."
+          />
+        )}
         {m === 'materials' && <MaterialsModule />}
         {m === 'shipments' && <ShipmentsTab />}
         {m === 'inventory' && <InventoryTab />}

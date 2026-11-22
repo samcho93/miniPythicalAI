@@ -13,38 +13,66 @@
 | 헬스체크 | `GET /health`(프로세스), `GET /health/ready`(DB 연결) |
 | 수량 단위 | 완제품 = **박스**(공작물 4개입). 실적 1건 = 적재함 1개 |
 
-## 2. ERP → MES: 작업오더 전송
+## 2. ERP → MES: 생산오더 릴리스(다운로드)
 
-`POST /api/erp/plans/{id}/release` 가 내부적으로 호출합니다.
+ERP(L4)는 무엇을 · 얼마나 · 언제까지와 자재를, MES(L3)는 실행(작업지시 · 공정 · 설비 · 검사)을 맡습니다.
 
-```
-POST /api/mes/work-orders
-{ "plan_no": "PP-000001", "item_code": "FG-BOX4", "target_qty": 10 }
-→ 201 (신규) | 200 (같은 plan_no 가 이미 있으면 기존 작업오더 반환)
-```
-
-- 스키마: `factory_common.contracts.WorkOrderCreate`
-- **멱등 키 = `plan_no`**. ERP 가 응답을 못 받고 재전송해도 작업오더는 1개입니다.
-- MES 호출 실패 시 ERP 는 `502` 를 반환하고 계획은 `DRAFT` 로 남습니다(재전송 가능).
-
-## 3. MES → ERP: 생산 입고
-
-`POST /api/mes/results` 로 실적이 확정되면 MES 가 호출합니다.
+1. 생산계획서 「생산 시작」(`POST /api/erp/schedules/{id}/release`, 또는 `POST /api/erp/plans/{id}/release`)
+   → 계획 줄마다 **생산오더**(`production_order`, `PRO-000001`, 상태 `CREATED`)와 BOM 스냅샷.
+2. **자재 가용성(ATP)**: 소요 − (현재고 − 다른 릴리스 오더의 예약). 부족하면 `409`
+   `{"detail": {"code": "MATERIAL_SHORTAGE", "atp": {...}, "message": ...}}` — 생산오더는 `CREATED` 로 남고,
+   구매 발주 · 입고 뒤 다시 릴리스합니다. `{"allow_shortage": true}` 로 강제 릴리스(감사 기록).
+3. 릴리스 → MES 로 다운로드, 생산오더 `RELEASED`(자재 예약 시작):
 
 ```
-POST /api/erp/inventory/production-receipts
-{ "item_code": "FG-BOX4", "qty": 5, "lot_no": "CR-WO-000001-001",
-  "work_order_no": "WO-000001", "work_order_completed": false }
-→ 200 { "lot_no", "item_code", "qty", "qty_on_hand", "duplicate" }
+POST /api/mes/production-orders
+{ "pro_no": "PRO-000001", "item_code": "FG-BOX4-RED", "qty": 20, "priority": 1,
+  "due_date": "2026-11-23",
+  "components": [{"item_code": "WP-RECT-RED", "qty_per": 4}, {"item_code": "PK-BOX", "qty_per": 1}],
+  "splits": [{"key": "PP-000001", "qty": 20, "cell_no": 1, "seq": 0,
+              "planned_start": "...", "planned_end": "..."}] }
+→ 201 { "pro_no": "PRO-000001", "work_orders": ["WO-000001"] }
 ```
 
-- 스키마: `factory_common.contracts.ProductionReceipt`
-- ERP 처리: 완제품 입고(RECEIPT) + BOM 자재 백플러시(ISSUE) + 생산계획 `produced_qty` 누적,
-  `work_order_completed=true` 면 계획 `COMPLETED`
-- **멱등 키 = `lot_no`**. 같은 LOT 재요청은 `duplicate=true` 로 응답하고 재고를 다시 올리지 않습니다.
-- ERP 장애 시: MES 실적은 저장되고 `erp_synced=false` 로 남습니다.
-  `GET /api/mes/results?erp_synced=false` 로 조회, `POST /api/mes/results/{id}/sync` 로 재전송합니다.
-- 백플러시는 자재 재고가 음수가 되어도 막지 않습니다(생산은 이미 끝난 사실이므로). 자재 부족은 재고 조회로 확인합니다.
+- 스키마: `factory_common.contracts.ProductionOrderDownload`. **멱등 키 = split.key**(작업지시 `plan_no`).
+- MES 는 split 마다 작업지시를 만들고 라우팅(`routing`, 품목 패턴)으로 공정(`wo_operation`)을 전개합니다.
+  작업장 = 공정 역할 × 배정 설비(`WC-PICK-01`). 작업지시 시작 → 공정 진행, 완료 → 공정 완료.
+- 기존 `POST /api/mes/work-orders`(`WorkOrderCreate`)는 MES 단독 작업지시용으로 남아 있습니다(생산오더 없음).
+
+## 3. MES → ERP: 실적 확인(자재 출고 · 완제품 입고)
+
+적재함 LOT 실적(`POST /api/mes/results`)마다 MES 가 검사 계획으로 **검사 LOT**(`inspection_lot`)을 만들고
+(적재함 박스 수 · 박스당 공작물 수 · 픽 실패율) ERP 로 실적을 확인합니다.
+
+```
+POST /api/erp/production-orders/confirmations
+{ "pro_no": "PRO-000001", "wo_no": "WO-000001", "lot_no": "CR-...-0001",
+  "yield_qty": 5, "scrap_qty": 0, "inspection": "ACCEPT", "final": false,
+  "movements": [{"item_code": "WP-RECT-RED", "movement": "GI", "qty": 21},
+                {"item_code": "PK-BOX", "movement": "GI", "qty": 5},
+                {"item_code": "FG-BOX4-RED", "movement": "GR", "qty": 5}] }
+→ 201 { "duplicate": false, "conf_no": "CF-000001", "order": {...} }
+```
+
+- 스키마: `factory_common.contracts.ProductionConfirmationIn`. **멱등 키 = `lot_no`**.
+- 자재 출고(GI) = BOM × 박스(원자재는 픽 실패 폐기분 포함), 완제품 입고(GR) = 합격 박스.
+  불합격(REJECT) LOT 은 입고하지 않고 `scrap_qty` 로, 라인은 그 LOT 을 출고하지 않습니다.
+- ERP: 재고 이력(`ref_type=production_order`), 생산오더 `components[].issued` · `confirmed_qty` 누적,
+  첫 확인에 `IN_PROCESS`, 목표 달성 시 **TECO**(남은 예약 해제, 계획 `COMPLETED`). `POST …/teco` · `…/close` 수동.
+- ERP 장애 시 MES 실적은 `erp_synced=false` 로 남고 `POST /api/mes/results/{id}/sync` 로 재전송합니다.
+- 생산오더가 없는 작업지시(MES 단독)는 예전처럼 `POST /api/erp/inventory/production-receipts`(백플러시)로 반영합니다.
+
+## 3.1 기준정보 · 수요 파일 (예시: `docs/samples/`)
+
+| 형식 | 가져오기 | 내용 |
+|---|---|---|
+| `minifactory.erp-master.v1` | `POST /api/erp/data/import {file_name, content, dry_run}` | items · boms · customers · suppliers · stock(mode=set: 실사 재고로 맞춤) · sales_orders(`customer_po` 기준 1회) |
+| `minifactory.mes-master.v1` | `POST /api/mes/master/import` | work_centers(템플릿 × 설비) · routings(공정 · 표준 시간) · shift_calendar · inspection_plans |
+
+- `dry_run=true`(기본)는 검증 · 미리 보기만, 오류가 있으면 적용하지 않습니다(422). 이력 `master_import`.
+- 예시: `GET /api/erp/data/examples[/{key}]`(erp_master, erp_demand), `GET /api/mes/master/examples[/{key}]`(mes_master).
+- 내보내기: `GET /api/erp/data/export?include=master|all`, `GET /api/mes/master/export`.
+- MES 기준정보가 비어 있으면 시드가 `mes_master` 예시로 채웁니다.
 
 ## 4. 트랜잭션 규칙
 

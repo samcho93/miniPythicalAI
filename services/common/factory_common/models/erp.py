@@ -51,6 +51,7 @@ class SalesOrder(Base):
     status: Mapped[str] = mapped_column(String(20), index=True)  # enums.OrderStatus
     due_date: Mapped[date | None] = mapped_column(Date)
     priority: Mapped[int] = mapped_column(default=3)  # 1(긴급) ~ 5(낮음)
+    customer_po: Mapped[str | None] = mapped_column(String(40), index=True)  # 고객 발주 번호
     created_at: Mapped[datetime] = now_col()
 
     lines: Mapped[list["SalesOrderLine"]] = relationship(
@@ -194,3 +195,70 @@ class ShipmentLine(Base):
     lot_no: Mapped[str | None] = mapped_column(String(60), index=True)  # MES 적재함 LOT
 
     shipment: Mapped[Shipment] = relationship(back_populates="lines")
+
+
+class ProductionOrder(Base):
+    """ERP 생산오더: 생산계획(라인) 하나를 실제 생산 지시 단위로 만든 문서.
+
+    릴리스 때 BOM 자재 가용성(ATP)을 확인 · 예약하고 MES 로 내려보냅니다(ISA-95 L4 → L3).
+    MES 실적 확인(confirmation)마다 자재 출고(GI) · 완제품 입고(GR)가 이 오더 기준으로 기록됩니다.
+    """
+
+    __tablename__ = "production_order"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pro_no: Mapped[str] = mapped_column(String(40), unique=True)
+    plan_id: Mapped[int | None] = mapped_column(ForeignKey("production_plan.id"), index=True)
+    schedule_id: Mapped[int | None] = mapped_column(ForeignKey("production_schedule.id"),
+                                                    index=True)
+    sales_order_line_id: Mapped[int | None] = mapped_column(ForeignKey("sales_order_line.id"),
+                                                            index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("item.id"), index=True)
+    qty: Mapped[int]  # 목표(박스)
+    confirmed_qty: Mapped[int] = mapped_column(default=0)  # 실적 확인 · 양품 입고(박스)
+    scrap_qty: Mapped[int] = mapped_column(default=0)  # 불합격 · 폐기(박스)
+    status: Mapped[str] = mapped_column(String(20), index=True)  # enums.ProductionOrderStatus
+    due_date: Mapped[date | None] = mapped_column(Date)
+    priority: Mapped[int] = mapped_column(default=3)
+    routing_code: Mapped[str | None] = mapped_column(String(40))
+    # BOM 스냅샷 + 예약 · 출고: [{item_code, qty_per, required, issued}]
+    components: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    atp: Mapped[dict[str, Any] | None] = mapped_column(JSON)  # 마지막 가용성 확인 결과
+    work_order_nos: Mapped[list[str] | None] = mapped_column(JSON)
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+    created_at: Mapped[datetime] = now_col()
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    teco_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProductionConfirmation(Base):
+    """MES → ERP 실적 확인(적재함 LOT 단위). lot_no 기준 멱등. 자재 이동(GI · GR)을 함께 기록."""
+
+    __tablename__ = "production_confirmation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conf_no: Mapped[str] = mapped_column(String(40), unique=True)
+    pro_id: Mapped[int] = mapped_column(ForeignKey("production_order.id"), index=True)
+    wo_no: Mapped[str] = mapped_column(String(40), index=True)
+    lot_no: Mapped[str] = mapped_column(String(60), unique=True)
+    yield_qty: Mapped[int]
+    scrap_qty: Mapped[int] = mapped_column(default=0)
+    # [{item_code, movement: GI|GR|SCRAP, qty}]
+    movements: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    inspection: Mapped[str | None] = mapped_column(String(20))  # ACCEPT / REJECT
+    final: Mapped[bool] = mapped_column(default=False)  # 작업지시 완료 보고
+    created_at: Mapped[datetime] = now_col()
+
+
+class MasterImport(Base):
+    """기준정보 · 수요 파일 가져오기 이력(ERP · MES)."""
+
+    __tablename__ = "master_import"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    domain: Mapped[str] = mapped_column(String(10), index=True)  # ERP / MES
+    file_name: Mapped[str] = mapped_column(String(200))
+    format: Mapped[str] = mapped_column(String(60))
+    summary: Mapped[dict[str, Any]] = mapped_column(JSON)
+    imported_by: Mapped[str] = mapped_column(String(80), default="system")
+    created_at: Mapped[datetime] = now_col()

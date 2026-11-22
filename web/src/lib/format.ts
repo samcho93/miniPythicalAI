@@ -59,6 +59,13 @@ const STATUS: Record<string, StatusMeta> = {
   PARTIAL: { label: '부분 입고', icon: '◑', tone: 'warn' },
   RECEIVED: { label: '입고 완료', icon: '✔', tone: 'ok' },
   CANCELLED: { label: '취소', icon: '■', tone: 'idle' },
+  // 생산오더 · 공정 · 검사
+  CREATED: { label: '생성', icon: '✎', tone: 'idle' },
+  IN_PROCESS: { label: '생산 중', icon: '▶', tone: 'ok' },
+  TECO: { label: '기술적 완료', icon: '✔', tone: 'ok' },
+  DONE: { label: '완료', icon: '✔', tone: 'ok' },
+  ACCEPT: { label: '합격', icon: '✔', tone: 'ok' },
+  REJECT: { label: '불합격', icon: '✖', tone: 'bad' },
 };
 
 export function statusMeta(code: string | null | undefined): StatusMeta {

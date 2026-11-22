@@ -1,0 +1,52 @@
+{
+  "format": "minifactory.erp-master.v1",
+  "title": "미니팩토리 ERP 기준정보 예시 (품목 · BOM · 거래처 · 기초 재고)",
+  "company": { "code": "MF01", "name": "미니팩토리 실습 공장" },
+  "items": [
+    { "code": "FG-BOX4-WHT", "name": "완제품 박스(화이트 ×4)", "item_type": "FINISHED", "uom": "BOX", "color": "WHT", "unit_cost": 2500, "safety_stock": 0, "lead_time_days": 1 },
+    { "code": "FG-BOX4-RED", "name": "완제품 박스(레드 ×4)", "item_type": "FINISHED", "uom": "BOX", "color": "RED", "unit_cost": 2600, "safety_stock": 0, "lead_time_days": 1 },
+    { "code": "FG-BOX4-YEL", "name": "완제품 박스(옐로 ×4)", "item_type": "FINISHED", "uom": "BOX", "color": "YEL", "unit_cost": 2600, "safety_stock": 0, "lead_time_days": 1 },
+    { "code": "FG-BOX4-GRN", "name": "완제품 박스(그린 ×4)", "item_type": "FINISHED", "uom": "BOX", "color": "GRN", "unit_cost": 2700, "safety_stock": 0, "lead_time_days": 1 },
+    { "code": "FG-BOX4-BLU", "name": "완제품 박스(블루 ×4)", "item_type": "FINISHED", "uom": "BOX", "color": "BLU", "unit_cost": 2700, "safety_stock": 0, "lead_time_days": 1 },
+    { "code": "WP-RECT-WHT", "name": "공작물 60×30×15 화이트", "item_type": "RAW", "uom": "EA", "color": "WHT", "unit_cost": 300, "safety_stock": 80, "lead_time_days": 3 },
+    { "code": "WP-RECT-RED", "name": "공작물 60×30×15 레드", "item_type": "RAW", "uom": "EA", "color": "RED", "unit_cost": 320, "safety_stock": 80, "lead_time_days": 3 },
+    { "code": "WP-RECT-YEL", "name": "공작물 60×30×15 옐로", "item_type": "RAW", "uom": "EA", "color": "YEL", "unit_cost": 320, "safety_stock": 80, "lead_time_days": 3 },
+    { "code": "WP-RECT-GRN", "name": "공작물 60×30×15 그린", "item_type": "RAW", "uom": "EA", "color": "GRN", "unit_cost": 340, "safety_stock": 80, "lead_time_days": 5 },
+    { "code": "WP-RECT-BLU", "name": "공작물 60×30×15 블루", "item_type": "RAW", "uom": "EA", "color": "BLU", "unit_cost": 340, "safety_stock": 80, "lead_time_days": 3 },
+    { "code": "PK-BOX", "name": "포장박스(4구 트레이)", "item_type": "PACKAGING", "uom": "EA", "unit_cost": 150, "safety_stock": 50, "lead_time_days": 2 }
+  ],
+  "boms": [
+    { "parent": "FG-BOX4-WHT", "components": [ { "item": "WP-RECT-WHT", "qty_per": 4 }, { "item": "PK-BOX", "qty_per": 1 } ] },
+    { "parent": "FG-BOX4-RED", "components": [ { "item": "WP-RECT-RED", "qty_per": 4 }, { "item": "PK-BOX", "qty_per": 1 } ] },
+    { "parent": "FG-BOX4-YEL", "components": [ { "item": "WP-RECT-YEL", "qty_per": 4 }, { "item": "PK-BOX", "qty_per": 1 } ] },
+    { "parent": "FG-BOX4-GRN", "components": [ { "item": "WP-RECT-GRN", "qty_per": 4 }, { "item": "PK-BOX", "qty_per": 1 } ] },
+    { "parent": "FG-BOX4-BLU", "components": [ { "item": "WP-RECT-BLU", "qty_per": 4 }, { "item": "PK-BOX", "qty_per": 1 } ] }
+  ],
+  "customers": [
+    { "code": "C-001", "name": "한빛교구(주)" },
+    { "code": "C-002", "name": "새솔과학상사" },
+    { "code": "C-003", "name": "미래메이커스쿨" },
+    { "code": "C-004", "name": "누리로봇교육" }
+  ],
+  "suppliers": [
+    { "code": "S-001", "name": "대성정밀(공작물)" },
+    { "code": "S-002", "name": "그린패키징(포장재)" }
+  ],
+  "stock": {
+    "mode": "set",
+    "note": "기초 재고(실사 결과). 그린 공작물은 일부러 적게 — 생산 릴리스 때 자재 부족(ATP)을 확인해 보세요.",
+    "lines": [
+      { "item": "WP-RECT-WHT", "qty": 400 },
+      { "item": "WP-RECT-RED", "qty": 400 },
+      { "item": "WP-RECT-YEL", "qty": 400 },
+      { "item": "WP-RECT-GRN", "qty": 40 },
+      { "item": "WP-RECT-BLU", "qty": 400 },
+      { "item": "PK-BOX", "qty": 300 },
+      { "item": "FG-BOX4-WHT", "qty": 0 },
+      { "item": "FG-BOX4-RED", "qty": 0 },
+      { "item": "FG-BOX4-YEL", "qty": 0 },
+      { "item": "FG-BOX4-GRN", "qty": 0 },
+      { "item": "FG-BOX4-BLU", "qty": 0 }
+    ]
+  }
+}

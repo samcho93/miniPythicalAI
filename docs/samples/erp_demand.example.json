@@ -1,0 +1,14 @@
+{
+  "format": "minifactory.erp-master.v1",
+  "title": "이번 주 고객 수주 예시 (수요) — 기준정보를 먼저 불러오세요",
+  "sales_orders": [
+    { "customer_po": "HB-2611-001", "customer": "C-001", "due_in_days": 1, "priority": 1,
+      "lines": [ { "item": "FG-BOX4-RED", "qty": 20 }, { "item": "FG-BOX4-WHT", "qty": 10 } ] },
+    { "customer_po": "SS-77120", "customer": "C-002", "due_in_days": 2, "priority": 2,
+      "lines": [ { "item": "FG-BOX4-BLU", "qty": 15 } ] },
+    { "customer_po": "MM-0458", "customer": "C-003", "due_in_days": 2, "priority": 3,
+      "lines": [ { "item": "FG-BOX4-YEL", "qty": 10 }, { "item": "FG-BOX4-GRN", "qty": 15 } ] },
+    { "customer_po": "NR-P-3301", "customer": "C-004", "due_in_days": 4, "priority": 3,
+      "lines": [ { "item": "FG-BOX4-WHT", "qty": 10 }, { "item": "FG-BOX4-RED", "qty": 5 } ] }
+  ]
+}

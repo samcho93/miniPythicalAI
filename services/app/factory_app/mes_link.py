@@ -208,15 +208,22 @@ class MesLink:
             return False
         item = (wo or {}).get("item_code") or self.current_item
         boxes = crate["boxes"]
+        # 이 적재함 동안 픽 실패로 폐기된 공작물(MES 검사 · ERP 자재 폐기에 반영)
+        defects = max(0, int(ev.get("defect_total", 0)) - self._defect_reported)
         r = self.peer.post("/api/mes/results", headers=ACTOR, json={
             "work_order_no": wo_no, "good_qty": len(boxes), "lot_no": crate["lot_no"],
             "child_lots": [{"lot_no": b["lot_no"], "lot_type": "BOX",
                             "qty": len(b["pieces"]) or 1} for b in boxes],
+            "scrap_pieces": defects,
         })
+        decision = None
         if r.status_code == 409 and "이미 존재하는 LOT" in r.text:
             pass  # 재시도 중 이미 반영됨
         elif r.status_code >= 300:
             raise RuntimeError(f"실적 등록 실패 {r.status_code}: {r.text}")
+        else:
+            decision = r.json().get("inspection")
+            self._defect_reported += defects
         piece_item = piece_code(item.rsplit("-", 1)[-1]) if item and item.startswith("FG-BOX4-") \
             else "WP-RECT"
         for b in boxes:
@@ -224,13 +231,11 @@ class MesLink:
                 self.peer.post("/api/mes/lots", headers=ACTOR, json={
                     "lot_no": piece, "lot_type": "WORKPIECE", "qty": 1, "item_code": piece_item,
                     "work_order_no": wo_no, "parent_lot_no": b["lot_no"]})
-        defects = int(ev.get("defect_total", 0)) - self._defect_reported
-        if defects > 0:
-            self.peer.post("/api/mes/quality", headers=ACTOR, json={
-                "defect_code": "MISSED_PICK", "qty": defects, "work_order_no": wo_no,
-                "detail": {"source": "REJECT_SENSOR", "unit": "pieces", "cell_no": self.cell}})
-            self._defect_reported += defects
-        self.notify("MES", self.line_code, f"실적 보고: {crate['lot_no']} → {wo_no}")
+        verdict = {"ACCEPT": " · 검사 합격", "REJECT": " · 검사 불합격(출고 보류)"}.get(
+            decision or "", "")
+        self.notify("MES", self.line_code, f"실적 보고: {crate['lot_no']} → {wo_no}{verdict}")
+        if decision == "REJECT":
+            return True  # 불합격 LOT 은 출고하지 않습니다(품질 판정 대기)
         if self.cfg.get("reporting.auto_ship", True):
             self._ship(wo_no, crate["lot_no"], len(boxes))
         self._next_sync = 0.0  # 작업오더가 완료됐을 수 있으니 바로 다음 작업 확인

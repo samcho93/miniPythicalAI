@@ -28,6 +28,10 @@ class WorkOrder(Base):
     created_at: Mapped[datetime] = now_col()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ERP 생산오더에서 내려온 작업지시: 오더 번호 · 공정(라우팅) · BOM(실적 확인 때 자재 출고 계산)
+    pro_no: Mapped[str | None] = mapped_column(String(40), index=True)
+    routing_code: Mapped[str | None] = mapped_column(String(40))
+    components: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
 
 class LineCell(Base):
@@ -137,3 +141,93 @@ class MaintenanceOrder(Base):
     description: Mapped[str] = mapped_column(String(400))
     created_at: Mapped[datetime] = now_col()
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# --- MES 기준정보(파일로 가져옴) ------------------------------------------------------
+class WorkCenter(Base):
+    """작업장: 설비(셀) × 공정 역할(투입 · 비전 · 픽 · 적재 · 출하)."""
+
+    __tablename__ = "work_center"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    cell_no: Mapped[int | None] = mapped_column(index=True)
+    role: Mapped[str] = mapped_column(String(20))  # FEED / VISION / PICK / LOAD / SHIP
+    capacity_per_hour: Mapped[float] = mapped_column(default=0.0)  # 박스/시간
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class Routing(Base):
+    """공정 순서(라우팅): 품목 패턴(FG-BOX4-*) → 공정[{op_no, name, role, std_time_s}]."""
+
+    __tablename__ = "routing"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    item_patterns: Mapped[list[str]] = mapped_column(JSON)
+    operations: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    version: Mapped[int] = mapped_column(default=1)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = now_col()
+
+
+class ShiftCalendar(Base):
+    """근무 달력: 근무일(1=월 … 7=일) · 근무조[{code, name, start, end, breaks}]."""
+
+    __tablename__ = "shift_calendar"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    workdays: Mapped[list[int]] = mapped_column(JSON)
+    shifts: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    is_default: Mapped[bool] = mapped_column(default=False)
+
+
+class InspectionPlan(Base):
+    """검사 계획: 품목 패턴 · 검사 단위(적재함) · 항목[{code, name, kind, target, lower, upper}]."""
+
+    __tablename__ = "inspection_plan"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    item_patterns: Mapped[list[str]] = mapped_column(JSON)
+    scope: Mapped[str] = mapped_column(String(20), default="CRATE")
+    characteristics: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class WoOperation(Base):
+    """작업지시의 공정(라우팅 전개): 공정별 진행 수량 · 상태."""
+
+    __tablename__ = "wo_operation"
+    __table_args__ = (UniqueConstraint("work_order_id", "op_no"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey("work_order.id"), index=True)
+    op_no: Mapped[int]
+    name: Mapped[str] = mapped_column(String(80))
+    work_center: Mapped[str | None] = mapped_column(String(40))
+    std_time_s: Mapped[float] = mapped_column(default=0.0)  # 박스 1개 표준 시간
+    status: Mapped[str] = mapped_column(String(20))  # enums.OperationStatus
+    qty_done: Mapped[int] = mapped_column(default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InspectionLot(Base):
+    """검사 LOT(적재함 단위): 검사 계획의 항목별 측정값 · 판정."""
+
+    __tablename__ = "inspection_lot"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    insp_no: Mapped[str] = mapped_column(String(40), unique=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey("work_order.id"), index=True)
+    lot_no: Mapped[str] = mapped_column(String(60), index=True)
+    plan_code: Mapped[str | None] = mapped_column(String(40))
+    results: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    decision: Mapped[str] = mapped_column(String(20), index=True)  # enums.InspectionDecision
+    created_at: Mapped[datetime] = now_col()

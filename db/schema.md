@@ -81,3 +81,20 @@
 `sensor_reading`·`vibration_window`·`vision_pdm_event` → `feature_window`(라벨 ← `fault_injection_event`)
 → `dataset_version`(기간·설비·라벨 규칙) → `model_registry` → `inference_result`(feature_window_id, model_id)
 → `pdm_alert`(model_id) → `maintenance_order`.
+
+## 생산오더 · MES 기준정보 (0005)
+
+| 테이블 | 의미 |
+|---|---|
+| `production_order` | ERP 생산오더: 계획 줄 → 목표 · 상태(CREATED/RELEASED/IN_PROCESS/TECO/CLOSED) · BOM 스냅샷(`components[]`: 소요 · 출고) · ATP 결과 · 작업지시 번호 |
+| `production_confirmation` | MES 실적 확인(적재함 LOT, `lot_no` 유일): 합격 · 불합격 박스, 자재 이동(GI · GR · SCRAP), 검사 판정 |
+| `master_import` | 기준정보 · 수요 파일 가져오기 이력(ERP/MES, 요약) |
+| `work_center` | 작업장(설비 × 역할 FEED/VISION/PICK/LOAD/SHIP, 능력 박스/시간) |
+| `routing` | 라우팅(품목 패턴 → 공정 op_no · 이름 · 역할 · 표준 시간) |
+| `shift_calendar` | 근무 달력(근무일 · 근무조 · 휴식, 기본 1개) |
+| `inspection_plan` | 검사 계획(품목 패턴 · 단위 CRATE · 항목 BOXES_PER_CRATE/PIECES_PER_BOX/DEFECT_RATE) |
+| `wo_operation` | 작업지시 공정(작업장 · 상태 · 진행 수량) |
+| `inspection_lot` | 검사 LOT(적재함 단위 측정값 · 판정 ACCEPT/REJECT) |
+
+추가 컬럼: `work_order.pro_no · routing_code · components`, `sales_order.customer_po`.
+

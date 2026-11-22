@@ -86,6 +86,7 @@ class OrderOut(Orm):
     status: str
     due_date: date | None
     priority: int = 3
+    customer_po: str | None = None
     created_at: datetime
     lines: list[OrderLineOut]
 

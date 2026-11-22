@@ -9,20 +9,28 @@
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 
-import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from erp_api.routers.production_orders import (
+    ReleaseIn,
+    availability,
+    create_for_plan,
+    download_to_mes,
+    mark_released,
+    shortage_error,
+)
 from erp_api.service import SERVICE, get_item_by_code
 from factory_common.api import ActorDep, DbDep, PeerDep, final_no, tmp_no, write_audit
 from factory_common.cells import COLORS, MAX_CELLS, color_of_item, product_code
-from factory_common.contracts import WorkOrderCreate
-from factory_common.enums import OrderStatus, PlanStatus, ScheduleStatus
+from factory_common.contracts import OrderSplit
+from factory_common.enums import OrderStatus, PlanStatus, ProductionOrderStatus, ScheduleStatus
 from factory_common.lineconfig import load_line_config
 from factory_common.models import (
     Item,
+    ProductionOrder,
     ProductionPlan,
     ProductionSchedule,
     SalesOrder,
@@ -360,55 +368,62 @@ def confirm(sid: int, db: DbDep, actor: ActorDep) -> dict[str, Any]:
 
 
 @router.post("/{sid}/release")
-def release(sid: int, db: DbDep, actor: ActorDep, mes: PeerDep) -> dict[str, Any]:
-    """생산 시작: 배정된 작업마다 MES 작업지시(설비 · 순서 · 계획 시각)를 보냅니다.
+def release(sid: int, db: DbDep, actor: ActorDep, mes: PeerDep,
+            body: ReleaseIn | None = None) -> dict[str, Any]:
+    """생산 시작(ERP 릴리스): 계획 줄마다 생산오더 → 자재 가용성(ATP) 확인 · 예약 → MES 다운로드.
 
-    MES 는 plan_no(작업 단위: PP-000001 또는 나눈 경우 PP-000001-2) 기준 멱등이라 재시도해도 안전합니다.
+    MES 는 생산오더의 배정안(split: 설비 · 순서 · 계획 시각)대로 작업지시를 만듭니다.
+    pro_no · split.key 기준 멱등이라 재시도해도 안전합니다. 자재가 부족하면 409(MATERIAL_SHORTAGE).
     """
+    allow = body.allow_shortage if body else False
     sc = _get(db, sid)
     if sc.status not in (ScheduleStatus.DRAFT, ScheduleStatus.CONFIRMED):
         raise HTTPException(409, f"이미 시작했거나 끝난 계획입니다: {sc.status}")
     alloc = sc.allocation or _allocation(db, sc, None, 5.0)
-    start = datetime.fromisoformat(alloc["start_at"]) if alloc.get("start_at") else \
-        _start_at(sc.plan_date)
-    plans = {p.plan_no: p for p in sc.plans}
-    items = {i.id: i.code for i in db.scalars(select(Item))}
-    jobs = [(c["cell"], j) for c in alloc["cells"] for j in c["jobs"]]
+    start = (datetime.fromisoformat(alloc["start_at"]) if alloc.get("start_at")
+             else _start_at(sc.plan_date))
+    pros = {p.plan_no: create_for_plan(db, p, actor) for p in sc.plans}
+    atp = availability(db, list(pros.values()))
+    if not atp["ok"] and not allow:
+        db.commit()  # 생성된 생산오더(CREATED)는 남겨 둡니다(자재 입고 후 다시 릴리스)
+        raise shortage_error(atp)
+    splits: dict[str, list[OrderSplit]] = {k: [] for k in pros}
+    for c in alloc["cells"]:
+        for j in c["jobs"]:
+            ref = j["ref"]
+            key = ref if j.get("parts", 1) == 1 else f"{ref}-{j['part']}"
+            splits[ref].append(OrderSplit(
+                key=key, qty=j["qty"], cell_no=c["cell"], seq=j["seq"],
+                planned_start=start + timedelta(minutes=j["start_min"]),
+                planned_end=start + timedelta(minutes=j["end_min"])))
+    pro_nos = {k: p.pro_no for k, p in pros.items()}
     db.commit()  # 서비스 간 호출 동안 DB 트랜잭션을 열어 두지 않습니다.
     created: dict[str, list[str]] = {}
-    for cell, j in jobs:
-        plan = plans[j["ref"]]
-        key = plan.plan_no if j.get("parts", 1) == 1 else f"{plan.plan_no}-{j['part']}"
-        payload = WorkOrderCreate(
-            plan_no=key, item_code=items[plan.item_id], target_qty=j["qty"], cell_no=cell,
-            seq=j["seq"], priority=j["priority"],
-            planned_start=start + timedelta(minutes=j["start_min"]),
-            planned_end=start + timedelta(minutes=j["end_min"]))
-        try:
-            r = mes.post("/api/mes/work-orders", json=payload.model_dump(mode="json"),
-                         headers={"X-Actor": actor})
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, "MES 에 연결할 수 없습니다. 잠시 후 다시 시작하세요.") from exc
-        if r.status_code >= 300:
-            raise HTTPException(502, f"MES 작업지시 생성 실패 ({r.status_code}): {r.text}")
-        wo_no = r.json()["wo_no"]
-        j["work_order_no"] = wo_no
-        created.setdefault(plan.plan_no, []).append(wo_no)
+    for plan_no, pro_no in pro_nos.items():
+        pro = db.scalar(select(ProductionOrder).where(ProductionOrder.pro_no == pro_no))
+        assert pro is not None
+        if pro.status != ProductionOrderStatus.CREATED:
+            created[plan_no] = list(pro.work_order_nos or [])
+            continue
+        wos = download_to_mes(mes, db, pro, splits[plan_no], actor)
+        mark_released(db, pro, wos, atp, actor, forced=not atp["ok"])
+        db.commit()
+        created[plan_no] = wos
     sc = _get(db, sid)
-    for p in sc.plans:
-        p.work_order_nos = created.get(p.plan_no, [])
-        p.work_order_no = p.work_order_nos[0] if p.work_order_nos else None
-        p.status = PlanStatus.RELEASED
-        if p.sales_order_line_id is not None:
-            line = db.get(SalesOrderLine, p.sales_order_line_id)
-            order = db.get(SalesOrder, line.sales_order_id) if line else None
-            if order is not None and order.status == OrderStatus.OPEN:
-                order.status = OrderStatus.IN_PRODUCTION
+    used: dict[str, int] = {}
+    for job in (j for c in alloc["cells"] for j in c["jobs"]):  # splits 와 같은 순서
+        ref = job["ref"]
+        nos = created.get(ref, [])
+        k = used.get(ref, 0)
+        if k < len(nos):
+            job["work_order_no"] = nos[k]
+        used[ref] = k + 1
     sc.allocation = {**alloc}
     sc.status = ScheduleStatus.RELEASED
     sc.released_at = datetime.now(UTC)
     write_audit(db, SERVICE, actor, "schedule.release", sc.schedule_no,
-                {"work_orders": created, "cells_used": alloc.get("cells_used")})
+                {"production_orders": pro_nos, "work_orders": created,
+                 "cells_used": alloc.get("cells_used"), "atp_ok": atp["ok"]})
     db.commit()
     return _out(db, sc)
 

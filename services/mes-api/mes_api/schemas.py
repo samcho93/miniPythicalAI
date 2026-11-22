@@ -56,6 +56,7 @@ class ResultIn(BaseModel):
     defect_code: str | None = Field(default=None, max_length=40)
     lot_no: str | None = Field(default=None, max_length=60, description="미지정 시 자동 채번")
     child_lots: list[ChildLotIn] = Field(default_factory=list, description="적재함에 담긴 박스 LOT")
+    scrap_pieces: int = Field(default=0, ge=0, description="이 적재함 동안 픽 실패로 폐기된 공작물(개)")
     started_at: datetime | None = None
     ended_at: datetime | None = None
 
@@ -75,6 +76,8 @@ class ResultOut(BaseModel):
     defect_qty: int
     erp_synced: bool
     created_at: datetime
+    inspection: str | None = None  # 검사 판정(ACCEPT / REJECT)
+    insp_no: str | None = None
 
 
 class LotIn(BaseModel):

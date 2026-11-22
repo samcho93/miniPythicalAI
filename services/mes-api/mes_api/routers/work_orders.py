@@ -10,6 +10,7 @@ from factory_common.api import ActorDep, DbDep, final_no, tmp_no, write_audit
 from factory_common.contracts import WorkOrderCreate
 from factory_common.enums import WorkOrderStatus
 from factory_common.models import Item, WorkOrder
+from mes_api.routers.production_orders import operations_on_status
 from mes_api.schemas import AssignIn, WorkOrderOut
 from mes_api.service import SERVICE, get_item_by_code
 
@@ -112,6 +113,7 @@ def _transition(
     else:
         wo.completed_at = now
     wo.status = to
+    operations_on_status(db, wo)
     write_audit(db, SERVICE, actor, f"work_order.{to.lower()}", wo.wo_no, {})
     db.commit()
     return _out(db, [wo])[0]

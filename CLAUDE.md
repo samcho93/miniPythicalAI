@@ -461,3 +461,12 @@ make lint                 # ruff, mypy, eslint
 - 카메라 영상은 MJPEG 스트림 대신 스냅샷 폴링(0.5~1초): 끝나지 않는 스트림이 브라우저의 서버당 연결 6개를 붙잡아,
   라인 · 현장 화면을 여러 탭에 열면 ERP · MES 로딩과 명령 요청이 멈추던 문제 수정. 라인 화면 상위 명령에 비상정지 버튼.
   런타임이 크게 밀리면 기준 시각을 옮겨 시뮬레이션 시각 = 실제 시각 유지.
+- **기업형 ERP(L4) → MES(L3) 구조**: 생산계획서 「생산 시작」 = 계획 줄마다 ERP **생산오더**(`production_order`) →
+  BOM 자재 가용성(ATP, 다른 릴리스 오더 예약 차감) 확인 → 부족하면 409 `MATERIAL_SHORTAGE`(구매 발주 · 입고 후 재릴리스,
+  또는 강제) → MES 다운로드(`POST /api/mes/production-orders`: 작업지시 + 라우팅 공정 `wo_operation`) →
+  적재함마다 검사 LOT(`inspection_lot`) · 실적 확인(`production_confirmation`: GI 자재 출고 · GR 완제품 입고) → TECO.
+  백플러시 입고는 생산오더 없는 작업지시에만. 불합격 LOT 은 입고 · 출고 안 함.
+- **예시 파일**(`docs/samples/`): `erp_master`(품목 · BOM · 거래처 · 실사 재고, 그린 공작물 일부러 부족), `erp_demand`(고객 수주 4건,
+  `customer_po` 기준 1회), `mes_master`(작업장 20 · 라우팅 RT-BOX4 · 근무 달력 · 검사 계획). 검증(dry_run) → 적용 → 이력.
+  MES 기준정보가 비면 시드가 예시로 채움. 근무 달력은 표시 · 가용 시간 참고(시뮬레이션은 근무 외에도 운전).
+

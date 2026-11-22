@@ -9,9 +9,22 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from factory_common.api import ActorDep, DbDep, PeerDep, write_audit
-from factory_common.contracts import ProductionReceipt
-from factory_common.enums import LotType, WorkOrderStatus
-from factory_common.models import Item, Lot, LotGenealogy, ProductionResult, QualityRecord
+from factory_common.contracts import GoodsMovement, ProductionConfirmationIn, ProductionReceipt
+from factory_common.enums import InspectionDecision, LotType, WorkOrderStatus
+from factory_common.models import (
+    InspectionLot,
+    Item,
+    Lot,
+    LotGenealogy,
+    ProductionResult,
+    QualityRecord,
+)
+from mes_api.routers.production_orders import (
+    add_operation_qty,
+    goods_movements,
+    inspect_crate,
+    operations_on_status,
+)
 from mes_api.schemas import (
     LotIn,
     LotNode,
@@ -34,8 +47,10 @@ router = APIRouter()
 
 
 # --- 실적 --------------------------------------------------------------------
-def _result_out(res: ProductionResult) -> ResultOut:
+def _result_out(res: ProductionResult, insp: InspectionLot | None = None) -> ResultOut:
     return ResultOut(
+        inspection=insp.decision if insp else None,
+        insp_no=insp.insp_no if insp else None,
         id=res.id,
         work_order_no=res.work_order.wo_no,
         work_order_status=res.work_order.status,
@@ -52,8 +67,11 @@ def _sync_to_erp(db: Session, erp: httpx.Client, res: ProductionResult, actor: s
 
     ERP 쪽이 lot_no 기준 멱등이므로 여러 번 호출해도 재고가 중복 반영되지 않습니다.
     """
+    wo = res.work_order
+    if wo.pro_no:  # ERP 생산오더 작업지시: 실적 확인(자재 출고 · 완제품 입고 · 검사 판정)
+        _confirm_to_erp(db, erp, res, actor)
+        return
     if res.good_qty > 0:
-        wo = res.work_order
         item = db.get(Item, wo.item_id)
         assert item is not None
         payload = ProductionReceipt(
@@ -74,6 +92,36 @@ def _sync_to_erp(db: Session, erp: httpx.Client, res: ProductionResult, actor: s
             return
         if resp.status_code >= 300:
             return
+    res.erp_synced = True
+    db.commit()
+
+
+def _confirm_to_erp(db: Session, erp: httpx.Client, res: ProductionResult, actor: str) -> None:
+    wo = res.work_order
+    item = db.get(Item, wo.item_id)
+    assert item is not None
+    insp = db.scalar(select(InspectionLot).where(InspectionLot.lot_no == res.lot.lot_no))
+    accept = insp is None or insp.decision == InspectionDecision.ACCEPT
+    scrap_pieces = 0
+    q = db.scalar(select(QualityRecord).where(QualityRecord.lot_id == res.lot_id,
+                                              QualityRecord.defect_code == "MISSED_PICK"))
+    if q is not None:
+        scrap_pieces = q.qty
+    payload = ProductionConfirmationIn(
+        pro_no=str(wo.pro_no), wo_no=wo.wo_no, lot_no=res.lot.lot_no,
+        yield_qty=res.good_qty if accept else 0, scrap_qty=0 if accept else res.good_qty,
+        movements=[GoodsMovement(**m) for m in goods_movements(
+            db, wo, item.code, res.good_qty, accept, scrap_pieces)],
+        inspection=insp.decision if insp else None,
+        final=wo.status == WorkOrderStatus.COMPLETED)
+    db.commit()  # 서비스 간 호출 동안 DB 트랜잭션을 열어 두지 않습니다.
+    try:
+        resp = erp.post("/api/erp/production-orders/confirmations",
+                        json=payload.model_dump(mode="json"), headers={"X-Actor": actor})
+    except httpx.HTTPError:
+        return
+    if resp.status_code >= 300:
+        return
     res.erp_synced = True
     db.commit()
 
@@ -129,6 +177,10 @@ def create_result(body: ResultIn, db: DbDep, actor: ActorDep, erp: PeerDep) -> R
         started_at=body.started_at, ended_at=body.ended_at or datetime.now(UTC),
     )
     db.add(res)
+    if body.scrap_pieces:  # 픽 실패 폐기(공작물): 검사 · 자재 폐기 계산에 씁니다
+        db.add(QualityRecord(work_order_id=wo.id, lot_id=lot.id, defect_code="MISSED_PICK",
+                             qty=body.scrap_pieces,
+                             detail={"source": "REJECT_SENSOR", "unit": "pieces"}))
     if body.defect_qty:
         db.add(
             QualityRecord(
@@ -141,11 +193,18 @@ def create_result(body: ResultIn, db: DbDep, actor: ActorDep, erp: PeerDep) -> R
     if wo.good_qty >= wo.target_qty:
         wo.status = WorkOrderStatus.COMPLETED
         wo.completed_at = datetime.now(UTC)
+    item = db.get(Item, wo.item_id)
+    assert item is not None
+    add_operation_qty(db, wo, body.good_qty)
+    operations_on_status(db, wo)
+    insp = inspect_crate(db, wo, item.code, lot_no, body.good_qty,
+                         [c.qty for c in body.child_lots if c.lot_type == LotType.BOX],
+                         body.scrap_pieces) if body.good_qty else None
     write_audit(db, SERVICE, actor, "result.create", lot_no, body.model_dump(mode="json"))
     db.commit()
 
     _sync_to_erp(db, erp, res, actor)
-    return _result_out(res)
+    return _result_out(res, insp)
 
 
 @router.post("/results/{result_id}/sync", response_model=ResultOut, tags=["results"])

@@ -16,16 +16,20 @@ from factory_common.api import DbDep
 from factory_common.cells import COLORS, cell_of, color_of_item, eq_code, equipment_label
 from factory_common.models import (
     Equipment,
+    InspectionLot,
     InventoryTxn,
     Item,
     Lot,
     MaintenanceOrder,
     PdmAlert,
+    ProductionConfirmation,
+    ProductionOrder,
     ProductionPlan,
     ProductionResult,
     ProductionSchedule,
     PurchaseOrder,
     QualityRecord,
+    Routing,
     SalesOrder,
     SalesOrderLine,
     Shipment,
@@ -51,7 +55,9 @@ def modules(db: Session) -> dict[str, Any]:
     c = {name: _count(db, m) for name, m in (
         ("so", SalesOrder), ("ps", ProductionSchedule), ("pp", ProductionPlan), ("po", PurchaseOrder),
         ("txn", InventoryTxn), ("sh", Shipment), ("wo", WorkOrder), ("res", ProductionResult),
-        ("lot", Lot), ("qr", QualityRecord), ("mo", MaintenanceOrder), ("alert", PdmAlert))}
+        ("lot", Lot), ("qr", QualityRecord), ("mo", MaintenanceOrder), ("alert", PdmAlert),
+        ("pro", ProductionOrder), ("cf", ProductionConfirmation), ("rt", Routing),
+        ("qi", InspectionLot))}
     running = int(db.scalar(select(func.count()).select_from(WorkOrder).where(
         WorkOrder.status == "RUNNING")) or 0)
     cells = int(db.scalar(select(func.count(func.distinct(WorkOrder.cell_no))).where(
@@ -66,13 +72,18 @@ def modules(db: Session) -> dict[str, Any]:
         {"id": "erp.inventory", "group": "ERP", "label": "재고 · 입출고", "count": c["txn"],
          "unit": "이력"},
         {"id": "erp.shipping", "group": "ERP", "label": "출고", "count": c["sh"], "unit": "건"},
+        {"id": "erp.pro", "group": "ERP", "label": "생산오더 · 자재 예약(ATP)", "count": c["pro"],
+         "unit": "오더"},
         # MES
+        {"id": "mes.master", "group": "MES", "label": "기준정보(라우팅 · 작업장 · 근무 · 검사)",
+         "count": c["rt"], "unit": "라우팅"},
         {"id": "mes.wo", "group": "MES", "label": "작업지시", "count": c["wo"], "unit": "건"},
         {"id": "mes.dispatch", "group": "MES", "label": "디스패치(설비 배정)", "count": running,
          "unit": "진행 중"},
         {"id": "mes.result", "group": "MES", "label": "생산 실적", "count": c["res"], "unit": "건"},
         {"id": "mes.lot", "group": "MES", "label": "LOT 추적", "count": c["lot"], "unit": "LOT"},
-        {"id": "mes.quality", "group": "MES", "label": "품질", "count": c["qr"], "unit": "건"},
+        {"id": "mes.quality", "group": "MES", "label": "검사 LOT · 품질", "count": c["qi"],
+         "unit": "검사"},
         {"id": "mes.maint", "group": "MES", "label": "설비 · 정비", "count": c["mo"],
          "unit": "정비 오더"},
         # 현장 · AI
@@ -84,13 +95,17 @@ def modules(db: Session) -> dict[str, Any]:
         ("erp.sales", "erp.plan", "수주 잔량 → 계획 품목"),
         ("erp.plan", "erp.mrp", "BOM 전개 → 자재 소요"),
         ("erp.mrp", "erp.inventory", "구매 입고 → 재고 +"),
-        ("erp.plan", "mes.wo", "생산 시작 → 작업지시(설비 · 순서 · 계획 시각)"),
+        ("erp.plan", "erp.pro", "생산 시작 → 생산오더(계획 줄마다)"),
+        ("erp.inventory", "erp.pro", "자재 가용성(ATP) 확인 · 예약"),
+        ("erp.pro", "mes.wo", "릴리스 → 생산오더 다운로드(배정 · BOM)"),
+        ("mes.master", "mes.wo", "라우팅 → 공정 전개 · 작업장"),
         ("mes.wo", "mes.dispatch", "설비별 대기열"),
         ("mes.dispatch", "plant.cells", "작업 시작 · 품목(색) 전환"),
         ("plant.cells", "mes.result", "적재함 출고 → 실적"),
         ("plant.cells", "mes.lot", "공작물 → 박스 → 적재함 LOT"),
         ("plant.cells", "mes.quality", "미픽 · 불량"),
-        ("mes.result", "erp.inventory", "생산 입고(BOM 백플러시)"),
+        ("mes.result", "erp.pro", "실적 확인(검사 판정 · GI · GR) → TECO"),
+        ("erp.pro", "erp.inventory", "자재 출고(GI) · 완제품 입고(GR)"),
         ("mes.result", "erp.shipping", "적재함 LOT → 출고 확정"),
         ("erp.shipping", "erp.sales", "출고 수량 → 수주 상태"),
         ("plant.cells", "ai.pdm", "센서 · 비전 → 특징 · 추론"),
@@ -98,15 +113,15 @@ def modules(db: Session) -> dict[str, Any]:
         ("mes.maint", "plant.cells", "정비 완료 → 설비 복구"),
     ]
     # 왼쪽 → 오른쪽 업무 흐름: 수주·자재 → 계획·재고 → 작업지시·정비 → 설비·AI → 실적·LOT·품질 → 출고
-    cols = {"erp.sales": 0, "erp.mrp": 0, "erp.plan": 1, "erp.inventory": 1, "mes.wo": 2,
-            "mes.dispatch": 2, "mes.maint": 2, "plant.cells": 3, "ai.pdm": 3, "mes.result": 4,
-            "mes.lot": 4, "mes.quality": 4, "erp.shipping": 5}
+    order = ["erp.sales", "erp.mrp", "erp.plan", "erp.inventory", "erp.pro", "mes.master",
+             "mes.wo", "mes.dispatch", "mes.maint", "plant.cells", "ai.pdm", "mes.result",
+             "mes.lot", "mes.quality", "erp.shipping"]
+    cols = {"erp.sales": 0, "erp.mrp": 0, "erp.plan": 1, "erp.inventory": 1, "erp.pro": 2,
+            "mes.master": 2, "mes.wo": 3, "mes.dispatch": 3, "mes.maint": 3, "plant.cells": 4,
+            "ai.pdm": 4, "mes.result": 5, "mes.lot": 5, "mes.quality": 5, "erp.shipping": 6}
     for n in nodes:
         n["col"] = cols[str(n["id"])]
-    nodes.sort(key=lambda n: (n["col"], ["erp.sales", "erp.mrp", "erp.plan", "erp.inventory",
-                                         "mes.wo", "mes.dispatch", "mes.maint", "plant.cells",
-                                         "ai.pdm", "mes.result", "mes.lot", "mes.quality",
-                                         "erp.shipping"].index(str(n["id"]))))
+    nodes.sort(key=lambda n: (n["col"], order.index(str(n["id"]))))
     return {"view": "modules", "nodes": nodes,
             "edges": [{"source": a, "target": b, "label": lbl} for a, b, lbl in edges]}
 
@@ -151,9 +166,15 @@ def documents(db: Session, limit: int) -> dict[str, Any]:
             if sc is not None:
                 sid = node(f"PS:{sc.schedule_no}", "PS", sc.schedule_no, f"계획서 · {sc.status}")
                 edge(sid, pid, "포함")
+        pro = db.scalar(select(ProductionOrder).where(ProductionOrder.plan_id == p.id))
+        src = pid
+        if pro is not None:
+            src = node(f"PRO:{pro.pro_no}", "PRO", pro.pro_no,
+                       f"{pro.confirmed_qty}/{pro.qty} · {pro.status}", **color_extra(p.item_id))
+            edge(pid, src, "생산오더")
         for wo_no in (p.work_order_nos or ([p.work_order_no] if p.work_order_no else [])):
             wo_set.add(wo_no)
-            edge(pid, f"WO:{wo_no}", "작업지시")
+            edge(src, f"WO:{wo_no}", "릴리스" if pro is not None else "작업지시")
     wos = db.scalars(select(WorkOrder).where(
         (WorkOrder.wo_no.in_(wo_set)) | (WorkOrder.id.in_(
             select(WorkOrder.id).order_by(WorkOrder.id.desc()).limit(limit))))).all()

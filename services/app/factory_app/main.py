@@ -14,7 +14,17 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from erp_api.routers import inventory, master, materials, orders, plans, schedules, shipments
+from erp_api.routers import (
+    data_exchange,
+    inventory,
+    master,
+    materials,
+    orders,
+    plans,
+    production_orders,
+    schedules,
+    shipments,
+)
 from factory_app.ai import router as ai_router
 from factory_app.dashboard import router as dashboard_router
 from factory_app.integration import router as integration_router
@@ -24,7 +34,17 @@ from factory_common.objstore import create_object_store
 from factory_common.settings import get_settings
 from line_api.routes import router as line_router
 from line_api.routes import sim_router
-from mes_api.routers import dispatch, equipment, oee, results, work_orders
+from mes_api.routers import (
+    dispatch,
+    equipment,
+    master_data,
+    oee,
+    results,
+    work_orders,
+)
+from mes_api.routers import (
+    production_orders as mes_production_orders,
+)
 from pdm_api.explorer import router as pdm_db_router
 from pdm_api.routes import router as pdm_router
 
@@ -50,9 +70,11 @@ def create_app(start_runtime: bool = True, peer: Any = None) -> FastAPI:
     app.state.object_store = create_object_store()
     app.state.runtime = None
     app.include_router(health_router("factory-app"))
-    for module in (master, orders, inventory, plans, schedules, materials, shipments):
+    for module in (master, orders, inventory, plans, schedules, production_orders,
+                   materials, shipments, data_exchange):
         app.include_router(module.router, prefix="/api/erp")
-    for module in (work_orders, dispatch, results, equipment, oee):
+    for module in (work_orders, dispatch, results, equipment, oee, master_data,
+                   mes_production_orders):
         app.include_router(module.router, prefix="/api/mes")
     app.include_router(integration_router)
     app.include_router(line_router)

@@ -7,6 +7,7 @@ import { del, errorMessage, get, post, put } from '../../lib/api';
 import { fmtNum, fmtTime } from '../../lib/format';
 import { useAction } from '../../lib/hooks';
 import { COLOR_KEYS, COLORS, colorOfItem, MAX_CELLS, productCode } from '../../twin/cells';
+import { shortageOf, ShortagePanel, type Atp } from './ProductionOrders';
 import type { CellBrief } from '../../twin/types';
 
 export interface ScheduleLine {
@@ -299,11 +300,29 @@ export function ScheduleEditor({
     ['erp-schedules'],
   );
   const confirm = useAction(() => post(`/api/erp/schedules/${s.id}/confirm`), ['erp-schedules']);
-  const release = useAction(async () => {
-    if (matchCells && need > activeCells)
-      await put('/api/line/cells', { count: need, confirm: true });
-    return post<Schedule>(`/api/erp/schedules/${s.id}/release`);
-  }, ['erp-schedules', 'erp-orders', 'mes-work-orders', 'mes-dispatch', 'line-cells']);
+  const [shortage, setShortage] = useState<Atp | null>(null);
+  const release = useAction(
+    async (allowShortage: boolean) => {
+      if (matchCells && need > activeCells)
+        await put('/api/line/cells', { count: need, confirm: true });
+      try {
+        return await post<Schedule>(`/api/erp/schedules/${s.id}/release`, {
+          allow_shortage: allowShortage,
+        });
+      } catch (e) {
+        const atp = shortageOf(e);
+        if (atp) {
+          setShortage(atp); // 자재 부족: 표로 보여 주고 구매 · 강제 릴리스를 고르게 함
+          return null;
+        }
+        throw e;
+      }
+    },
+    ['erp-schedules', 'erp-orders', 'erp-pros', 'mes-work-orders', 'mes-dispatch', 'line-cells'],
+    (r) => {
+      if (r) setShortage(null);
+    },
+  );
   const remove = useAction(() => del(`/api/erp/schedules/${s.id}`), ['erp-schedules'], onDeleted);
   const exportFile = useAction(() => download(s), []);
 
@@ -601,11 +620,15 @@ export function ScheduleEditor({
           )}
           {s.status === 'RELEASED' && (
             <span className="state small">
-              ✔ {fmtTime(s.released_at)} 생산 시작 — MES 디스패치 보드에서 진행을 볼 수 있습니다.
+              ✔ {fmtTime(s.released_at)} 생산 시작 — 「생산오더」와 MES 디스패치 보드에서 진행을 볼
+              수 있습니다.
             </span>
           )}
         </div>
       </Card>
+      {shortage && (
+        <ShortagePanel atp={shortage} busy={release.pending} onForce={() => release.run(true)} />
+      )}
 
       <ConfirmDialog
         open={ask === 'confirm'}
@@ -625,13 +648,15 @@ export function ScheduleEditor({
         confirmLabel="생산 시작"
         onCancel={() => setAsk(null)}
         onConfirm={() => {
-          release.run(undefined);
+          release.run(false);
           setAsk(null);
         }}
       >
         <p>
-          배정에 따라 MES 작업지시 {a?.cells.reduce((n, c) => n + c.jobs.length, 0) ?? 0}건을 설비별
-          순서대로 보내고, 설비가 대기열 순서로 생산합니다.
+          계획 줄마다 <strong>생산오더</strong>를 만들고 BOM 자재 가용성(ATP)을 확인 · 예약한 뒤 MES
+          로 내려보냅니다. MES 는 배정에 따라 작업지시{' '}
+          {a?.cells.reduce((n, c) => n + c.jobs.length, 0) ?? 0}건과 공정을 만들고, 설비가 대기열
+          순서로 생산합니다. 자재가 부족하면 릴리스하지 않고 부족 내역을 보여 줍니다.
         </p>
         {need > activeCells && (
           <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
