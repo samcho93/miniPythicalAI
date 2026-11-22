@@ -1,6 +1,5 @@
 # 컨테이너(Linux)에서 그대로 쓰는 파일이 많으므로 줄바꿈을 LF 로 고정합니다.
 * text=auto eol=lf
-
 # Windows 배치 파일은 CRLF 여야 cmd 가 레이블·괄호 블록을 올바르게 읽습니다.
 *.bat text eol=crlf
 *.cmd text eol=crlf
