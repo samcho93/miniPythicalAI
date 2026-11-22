@@ -707,7 +707,7 @@ tbody tr:hover {
   z-index: 5;
 }
 .pip {
-  width: 200px;
+  width: 240px;
   border: 2px solid var(--border);
   border-radius: 6px;
   background: #000;
@@ -734,6 +734,14 @@ tbody tr:hover {
   aspect-ratio: 3 / 2;
   object-fit: contain;
   background: #05080c;
+}
+.pip .pip-caption {
+  display: block;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #cfd8e2;
+  background: rgba(0, 0, 0, 0.75);
 }
 .pip .pip-empty {
   display: grid;
@@ -1863,7 +1871,7 @@ details.card > summary {
   pointer-events: none;
 }
 .twin-toast {
-  position: absolute;
+  position: fixed;
   left: 50%;
   bottom: 12px;
   transform: translateX(-50%);
@@ -1877,4 +1885,18 @@ details.card > summary {
   border: 1px solid var(--border);
   box-shadow: 0 4px 14px rgb(0 0 0 / 20%);
   font-size: 13px;
+}
+.btn-estop {
+  background: #c8102e;
+  color: #fff;
+  border: 2px solid #f2c21b;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 6px 14px;
+}
+.btn-estop[aria-pressed='true'] {
+  background: #5c0a16;
+}
+.btn-estop:disabled {
+  opacity: 0.5;
 }

@@ -61,7 +61,8 @@ cd web && npm install && npm run dev              # 터미널 2: 웹 (http://loc
 
 - 화면: 현장 `/dashboard` `/line` `/pdm` `/fault-sim` `/site`(2분할), 운영 `/erp` `/mes` `/ai-plan` `/ops`(2분할) (각 화면 `?embed=1`, 라인 `?quality=low`, 백엔드 없이 3D 보기 `/line?mock=1`)
 - API 문서: http://127.0.0.1:8000/docs
-- 라인 시작: `/line` 의 **기동** 버튼(확인 대화상자) 또는 `.env` 에 `SIM_AUTOSTART=true`
+- 라인 시작: 기본은 **생산계획 따라 기동**(ERP 생산계획서 → 확정 → 생산 시작 → 배정된 설비만 기동, 끝나면 대기).
+  실습용 수동 운전은 `/line` 의 **기동** 버튼(확인 대화상자). 켜자마자 돌리려면 `.env` 에 `SIM_AUTOSTART=true`
 - 포트 8000 이 사용 중이면 `.env` 에 `PORT=8100`, `web/.env.local` 에 `VITE_API_TARGET=http://127.0.0.1:8100` (BOM 없는 UTF-8)
 
 ## 전체 스택 — Docker Compose (TimescaleDB, Mosquitto, MinIO, app, web)

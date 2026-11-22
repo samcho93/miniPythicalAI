@@ -93,6 +93,8 @@ def plant(database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
 
     monkeypatch.setenv("OBJECT_DIR", str(tmp_path / "objects"))
     monkeypatch.setenv("SIM_SEED", "7")
+    # 테스트는 사용자 .env 와 무관하게: 시뮬레이터 설비는 켜자마자 운전(자동 기동 끔 동작은 별도 테스트)
+    monkeypatch.setenv("SIM_AUTOSTART", "true")
     get_settings.cache_clear()
     with session_factory()() as db:
         load_seed_module().seed(db)

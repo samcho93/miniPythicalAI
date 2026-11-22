@@ -239,7 +239,8 @@ New-Item -ItemType Directory -Force data | Out-Null
 Set-Default 'DATABASE_URL' 'sqlite:///./data/factory.db'
 Set-Default 'OBJECT_DIR' './data/objects'
 Set-Default 'HW_MODE' 'sim'
-Set-Default 'SIM_AUTOSTART' 'true'
+# 설비는 시작과 동시에 움직이지 않고, 생산계획(작업지시)이 시작되면 그 설비만 기동합니다.
+Set-Default 'SIM_AUTOSTART' 'false'
 $env:WEB_DIST = (Join-Path $Root 'web\dist')
 $env:PYTHONIOENCODING = 'utf-8'
 & $venvPy -m alembic -c db/alembic.ini upgrade head; if ($LASTEXITCODE -ne 0) { Fail 'DB 마이그레이션 실패' }

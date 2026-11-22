@@ -25,7 +25,7 @@ import {
 } from '../twin/Scene';
 import type { PanelAction } from '../twin/sceneKit';
 import { equipmentLevel } from '../twin/sceneState';
-import { CAM_H, CAM_W, drawCameraA, drawCameraB } from '../twin/syntheticCamera';
+import { CAM_H, CAM_W, drawCameraA, drawCameraB, PDM_PURPOSE_LABEL } from '../twin/syntheticCamera';
 import type { LineConfig, LineSnapshot, PdmLevel, SensorValue } from '../twin/types';
 import { useFactorySnapshots, type ConnStatus } from '../twin/useLineSnapshots';
 
@@ -109,8 +109,10 @@ function CommandPanel(props: {
   disabled: boolean;
   cell: number;
   cellCount: number;
+  onEstop: () => void;
 }) {
   const { snap, disabled, cell } = props;
+  const estopPressed = snap ? !snap.line.interlocks.estop_ok : false;
   const [pending, setPending] = useState<CommandId | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -155,6 +157,16 @@ function CommandPanel(props: {
             {c.label}
           </button>
         ))}
+        <button
+          type="button"
+          className="btn-estop"
+          disabled={disabled}
+          aria-pressed={estopPressed}
+          onClick={props.onEstop}
+          title={`설비 #${cell} 비상정지 (시뮬레이터: 가상 입력 X0 · 실장비는 현장 버튼)`}
+        >
+          {estopPressed ? '⟲ 비상정지 해제' : '■ 비상정지'}
+        </button>
       </div>
       <p className="muted small">
         명령은 확인 후 전송되며 감사 로그에 남습니다. 비상정지·인터락은 현장 하드웨어가 담당하고,
@@ -393,15 +405,64 @@ function SyntheticCamera(props: {
   );
 }
 
+/** 서버 카메라 영상: 스냅샷(JPEG)을 짧은 요청으로 주기적으로 받습니다.
+ * 끝나지 않는 MJPEG 스트림은 브라우저의 서버당 연결(6개)을 붙잡아, 라인 · 현장 화면을 여러 탭에 열면
+ * 다른 화면(ERP · MES)의 요청과 명령이 멈추던 문제가 있어 쓰지 않습니다. 탭이 안 보이면 멈춥니다. */
+function SnapshotFeed(props: { url: string; alt: string; periodMs?: number }) {
+  const visible = usePageVisible();
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!visible) return;
+    let stop = false;
+    let timer = 0;
+    let current: string | null = null;
+    const tick = async () => {
+      try {
+        const r = await fetch(props.url, { cache: 'no-store' });
+        if (!r.ok) throw new Error(String(r.status));
+        const next = URL.createObjectURL(await r.blob());
+        if (stop) return URL.revokeObjectURL(next);
+        setSrc(next);
+        setFailed(false);
+        if (current) URL.revokeObjectURL(current);
+        current = next;
+      } catch {
+        if (!stop) setFailed(true);
+      }
+      if (!stop) timer = window.setTimeout(() => void tick(), props.periodMs ?? 500);
+    };
+    void tick();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [props.url, props.periodMs, visible]);
+  if (failed && !src) return <span className="pip-empty">영상 연결 끊김</span>;
+  if (!src) return <span className="pip-empty">영상 대기 중</span>;
+  return <img src={src} alt={props.alt} />;
+}
+
+/** 카메라가 무엇을 보는지: 설비 · 위치 · 용도 */
+function cameraCaption(id: string, cfg: LineConfig): string {
+  if (id === 'a') return '공급 컨베이어 위(위에서 본 모습) · 공작물 위치 · 각도 검출';
+  const purposes = (cfg.camera_b.purposes ?? ['belt_tracking', 'pad_inspection']).map(
+    (p) => PDM_PURPOSE_LABEL[p] ?? p,
+  );
+  return `예지보전 · ${purposes.join(' · ')} (왼쪽부터)`;
+}
+
 function CameraPip(props: {
   cam: CameraInfo;
+  cell: number;
   mock: boolean;
   snap: LineSnapshot | null;
   cfg: LineConfig;
   active: boolean;
   onSelect: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
+  const label = props.cam.id === 'a' ? '카메라 A · 공작물 검출' : '카메라 B · 예지보전';
   return (
     <button
       type="button"
@@ -410,8 +471,10 @@ function CameraPip(props: {
       title="3D 장면에서 이 카메라 위치를 강조합니다"
     >
       <span className="pip-title">
-        <span>{props.cam.name}</span>
-        <span>{props.active ? '◉ 3D 연결' : '○'}</span>
+        <span>
+          <strong>설비 #{props.cell}</strong> {label}
+        </span>
+        <span>{props.active ? '◉ 3D 위치' : props.cam.equipment_code}</span>
       </span>
       {props.mock ? (
         <SyntheticCamera
@@ -420,15 +483,10 @@ function CameraPip(props: {
           cfg={props.cfg}
           name={props.cam.name}
         />
-      ) : failed ? (
-        <span className="pip-empty">영상 연결 끊김</span>
       ) : (
-        <img
-          src={props.cam.stream_url}
-          alt={`${props.cam.name} 영상`}
-          onError={() => setFailed(true)}
-        />
+        <SnapshotFeed url={props.cam.snapshot_url} alt={`설비 #${props.cell} ${label} 영상`} />
       )}
+      <span className="pip-caption">{cameraCaption(props.cam.id, props.cfg)}</span>
     </button>
   );
 }
@@ -936,12 +994,7 @@ export default function LinePage() {
               cameraMode={mock || DEMO ? 'synthetic' : 'stream'}
               onPanel={onPanel}
             />
-            <PanelDialog
-              req={panel}
-              snap={panel ? (cellSnaps.find((c) => c.cell_no === panel.cell) ?? null) : null}
-              mock={mock}
-              onClose={() => setPanel(null)}
-            />
+
             <div className="twin-overlay top-left" role="group" aria-label="시점 프리셋">
               {VIEW_PRESETS.map((p) => (
                 <button
@@ -975,6 +1028,7 @@ export default function LinePage() {
                 <CameraPip
                   key={`${focusNo}-${cam.id}`}
                   cam={cam}
+                  cell={focusNo}
                   mock={mock}
                   snap={snap}
                   cfg={focusCfg}
@@ -1006,7 +1060,19 @@ export default function LinePage() {
 
       <aside className="side">
         {!webgl && <ConnBadge status={feed.status} lagMs={feed.lagMs} />}
-        <CommandPanel snap={snap} disabled={mock} cell={focusNo} cellCount={cellNos.length} />
+        <CommandPanel
+          snap={snap}
+          disabled={mock}
+          cell={focusNo}
+          cellCount={cellNos.length}
+          onEstop={() => setPanel({ cell: focusNo, action: 'estop' })}
+        />
+        <PanelDialog
+          req={panel}
+          snap={panel ? (cellSnaps.find((c) => c.cell_no === panel.cell) ?? null) : null}
+          mock={mock}
+          onClose={() => setPanel(null)}
+        />
         {snap ? (
           <>
             <ProductPanel snap={snap} />

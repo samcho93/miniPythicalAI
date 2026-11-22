@@ -115,3 +115,25 @@ def test_cell_follows_work_orders(plant: Plant) -> None:
     assert state(2)["line"]["state"] in ("IDLE", "READY")
     events = [e["message"] for e in p.client.get("/api/line/events", params={"cell": 2}).json()]
     assert any("작업지시를 모두 마쳐" in m for m in events)
+
+
+def test_no_autostart_cells_wait_for_plan(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
+    """자동 기동 끔(run.bat 기본): 처음엔 모두 대기, 작업지시가 시작된 설비만 기동."""
+    from factory_app.runtime import Runtime
+
+    p = plant
+    monkeypatch.setattr(p.runtime.settings, "sim_autostart", False)
+    rt = Runtime(p.client, store=p.runtime.store,  # type: ignore[arg-type]
+                 origin=p.runtime.origin)
+    p.app.state.runtime = rt
+    try:
+        rt.advance(2)
+        state = lambda n: p.client.get("/api/line/state", params={"cell": n}).json()  # noqa: E731
+        assert all(state(n)["line"]["state"] in ("IDLE", "READY") for n in rt.cells)
+        p.client.post("/api/mes/work-orders", json={
+            "item_code": product_code("YEL"), "target_qty": 5, "cell_no": 1})
+        rt.advance(3)
+        assert state(1)["line"]["state"] == "RUNNING" and state(1)["product"]["color"] == "YEL"
+        assert state(2)["line"]["state"] in ("IDLE", "READY")  # 작업지시 없는 설비는 대기
+    finally:
+        rt.bus.close()

@@ -548,7 +548,7 @@ function useCameraFrames(cell: number, mode: CameraMode, focused: boolean) {
     // 서버 영상은 선택한 설비만 받습니다(서버 부하 · 연결 수 제한)
     if (mode !== 'stream' || !focused) return;
     let stop = false;
-    const period = 700;
+    const period = 1000;
     const tick = async () => {
       for (const id of ['a', 'b'] as const) {
         try {

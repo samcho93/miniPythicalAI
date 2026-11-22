@@ -407,6 +407,10 @@ class Runtime:
                     # 크게 밀렸을 때만(디버거 · 일시 과부하) 일정을 다시 잡습니다. 조금 늦은 것은
                     # 다음 틱을 바로 돌려 따라잡습니다 — Windows sleep 해상도(약 15 ms)로 매번
                     # 조금씩 늦어 시뮬레이션 시각이 실시간보다 20% 가량 느려지던 문제 수정.
+                    # 건너뛴 만큼 기준 시각을 옮겨 시뮬레이션 시각 = 실제 시각을 유지합니다
+                    # (그렇지 않으면 화면에 '수신 지연'이 계속 남음).
+                    with self.lock:
+                        self.origin += timedelta(seconds=-delay)
                     nxt = time.perf_counter()
 
         self._thread = threading.Thread(target=loop, name="line-runtime", daemon=True)

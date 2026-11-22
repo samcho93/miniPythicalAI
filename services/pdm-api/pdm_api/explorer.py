@@ -71,16 +71,19 @@ def _codes(db: Session) -> dict[int, str]:
     return {e.id: e.code for e in db.scalars(select(Equipment))}
 
 
-def _range(frm: date | None, to: date | None, days: int) -> tuple[datetime, datetime]:
-    end = datetime.combine(to, time.max, tzinfo=UTC) if to else datetime.now(UTC)
+def _range(frm: date | None, to: date | None, days: int,
+           now: datetime | None = None) -> tuple[datetime, datetime]:
+    end = datetime.combine(to, time.max, tzinfo=UTC) if to else (now or datetime.now(UTC))
     start = datetime.combine(frm, time.min, tzinfo=UTC) if frm else end - timedelta(days=days)
     return start, end
 
 
 @router.get("/overview")
-def overview(db: DbDep, days: int = 7, cell: int | None = None) -> dict[str, Any]:
-    """날짜별 · 설비별 예지보전 요약(대시보드)."""
-    start, end = _range(None, None, min(max(days, 1), 90))
+def overview(request: Request, db: DbDep, days: int = 7,
+             cell: int | None = None) -> dict[str, Any]:
+    """날짜별 · 설비별 예지보전 요약(대시보드). 기준 시각은 런타임(시뮬레이션) 시각."""
+    rt = getattr(request.app.state, "runtime", None)
+    start, end = _range(None, None, min(max(days, 1), 90), rt.now() if rt is not None else None)
     codes = _codes(db)
     targets = {i: c for i, c in codes.items() if role_of(c) in PDM_ROLES
                and (cell is None or cell_of(c) == cell)}

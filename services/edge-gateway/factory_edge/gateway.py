@@ -156,7 +156,9 @@ class Gateway:
         self._target: int | None = None
         self._holding_piece: int | None = None
         self._last_delta_places = 0
-        self._timers = {"cam_a": 0.0, "cam_b": 0.0, "state": 0.0, "vib": 0.0, "snap": 0.0}
+        # 예지보전 카메라는 주기(기본 10초)가 길어, 기동 1초 뒤 첫 촬영을 해 화면이 비어 있지 않게 합니다.
+        first_b = max(0.0, float(cfg["camera_b"]["period_s"]) - 1.0)
+        self._timers = {"cam_a": 0.0, "cam_b": first_b, "state": 0.0, "vib": 0.0, "snap": 0.0}
         self._snapshot: LineSnapshot | None = None
         self._bpx = 4.0
         try:
