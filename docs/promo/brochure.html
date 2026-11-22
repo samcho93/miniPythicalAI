@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>스마트 미니팩토리 통합 플랫폼 — 브로셔</title>
+<style>
+  @page { size: A4; margin: 0; }
+  :root {
+    --navy: #0e2440; --navy2: #173a63; --blue: #1f6feb; --sky: #e8f0fb; --orange: #f08c1a;
+    --green: #1f9d55; --ink: #1b2430; --muted: #5d6b7c; --line: #d8dee6; --paper: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #888; }
+  body { font-family: 'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', sans-serif; color: var(--ink);
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { width: 210mm; height: 297mm; background: var(--paper); position: relative; overflow: hidden;
+          margin: 0 auto 8mm; page-break-after: always; break-after: page; }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  @media print { body { background: none; } .page { margin: 0; } }
+  .pad { padding: 16mm 15mm 14mm; }
+  .eyebrow { font-size: 9pt; letter-spacing: .18em; color: var(--blue); font-weight: 700; }
+  h1 { font-size: 30pt; line-height: 1.18; margin: 4mm 0 3mm; letter-spacing: -.02em; }
+  h2 { font-size: 20pt; line-height: 1.25; margin: 2mm 0 4mm; letter-spacing: -.02em; color: var(--navy); }
+  h3 { font-size: 11.5pt; margin: 0 0 1.5mm; color: var(--navy); }
+  p { font-size: 9.6pt; line-height: 1.62; margin: 0 0 3mm; color: #2a3442; }
+  .lead { font-size: 11pt; line-height: 1.65; color: #2a3442; }
+  .muted { color: var(--muted); }
+  .small { font-size: 8.2pt; line-height: 1.5; }
+  .shot { width: 100%; border-radius: 3mm; border: 1px solid var(--line); box-shadow: 0 2mm 6mm rgba(14,36,64,.12);
+          display: block; object-fit: cover; }
+  .frame { border-radius: 3mm; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 2mm 6mm rgba(14,36,64,.12);
+           background: #fff; }
+  .frame .bar { height: 5mm; background: #eef1f5; border-bottom: 1px solid var(--line); display: flex; gap: 1.4mm;
+                align-items: center; padding: 0 2.5mm; }
+  .frame .bar i { width: 2mm; height: 2mm; border-radius: 50%; background: #c9d1db; display: block; }
+  .frame .bar span { margin-left: 2mm; font-size: 6.8pt; color: var(--muted); }
+  .frame img { display: block; width: 100%; object-fit: cover; }
+  .cap { font-size: 7.6pt; color: var(--muted); margin-top: 1.5mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4.5mm; }
+  .card { background: var(--sky); border-radius: 3mm; padding: 4mm 4.5mm; }
+  .card p { margin: 0; font-size: 8.6pt; }
+  .num { font-size: 22pt; font-weight: 800; color: var(--blue); letter-spacing: -.02em; line-height: 1; }
+  .num small { font-size: 10pt; font-weight: 700; margin-left: 1mm; color: var(--navy2); }
+  .tag { display: inline-block; font-size: 7.4pt; font-weight: 700; padding: .7mm 2.2mm; border-radius: 10mm;
+         background: var(--navy); color: #fff; margin: 0 1mm 1mm 0; }
+  .tag.o { background: var(--orange); } .tag.g { background: var(--green); } .tag.b { background: var(--blue); }
+  ul.check { list-style: none; padding: 0; margin: 0; }
+  ul.check li { font-size: 9pt; line-height: 1.55; padding-left: 5mm; position: relative; margin-bottom: 1.4mm; color: #2a3442; }
+  ul.check li::before { content: ''; position: absolute; left: 0; top: 1.6mm; width: 2.4mm; height: 2.4mm;
+                        border-radius: .6mm; background: var(--blue); }
+  .foot { position: absolute; left: 15mm; right: 15mm; bottom: 8mm; display: flex; justify-content: space-between;
+          font-size: 7.4pt; color: var(--muted); border-top: 1px solid var(--line); padding-top: 2mm; }
+  /* 흐름도 */
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 3mm 0 5mm; }
+  .flow .st { flex: 1; background: #fff; border: 1.4px solid var(--blue); border-radius: 2.5mm; padding: 2.6mm 2mm;
+              text-align: center; font-size: 8pt; line-height: 1.35; color: var(--navy); font-weight: 700; }
+  .flow .st small { display: block; font-weight: 400; color: var(--muted); font-size: 7pt; margin-top: .8mm; }
+  .flow .ar { width: 5mm; display: flex; align-items: center; justify-content: center; color: var(--blue); font-weight: 900; }
+  .lane { border-radius: 3mm; padding: 3.5mm 4mm; margin-bottom: 3mm; }
+  .lane.erp { background: #e8f0fb; } .lane.mes { background: #f1ecfb; } .lane.plant { background: #e7f5ec; }
+  .lane .lt { font-size: 8pt; font-weight: 800; letter-spacing: .08em; margin-bottom: 2mm; }
+  .lane.erp .lt { color: var(--blue); } .lane.mes .lt { color: #6b3fc9; } .lane.plant .lt { color: var(--green); }
+  .lane .flow { margin: 0; } .lane.mes .flow .st { border-color: #7a4fd1; } .lane.plant .flow .st { border-color: var(--green); }
+  .lane.mes .flow .ar { color: #7a4fd1; } .lane.plant .flow .ar { color: var(--green); }
+  .down { text-align: center; color: var(--muted); font-size: 8pt; margin: -1mm 0 2mm; }
+  table.spec { width: 100%; border-collapse: collapse; font-size: 8.4pt; }
+  table.spec th, table.spec td { border-bottom: 1px solid var(--line); padding: 1.9mm 2mm; text-align: left; vertical-align: top; }
+  table.spec th { width: 31mm; color: var(--navy); background: #f4f7fb; }
+  table.spec td { color: var(--ink); }
+  .note { font-size: 7.4pt; color: var(--muted); line-height: 1.5; }
+  /* 표지 */
+  .cover { background: linear-gradient(160deg, #0b1d36 0%, #123056 55%, #1b4a85 100%); color: #fff; }
+  .cover .hero { position: absolute; left: 0; right: 0; top: 92mm; height: 160mm; overflow: hidden; }
+  .cover .hero img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 52%;
+                     transform: scale(1.55); transform-origin: 50% 52%;
+                     -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18%, #000 80%, transparent 100%);
+                     mask-image: linear-gradient(to bottom, transparent 0, #000 18%, #000 80%, transparent 100%); }
+  .cover h1 { color: #fff; font-size: 34pt; }
+  .cover .lead { color: #d6e2f2; }
+  .cover .eyebrow { color: #8fb8ff; }
+  .cover .chips { position: absolute; left: 15mm; right: 15mm; bottom: 26mm; display: grid; grid-template-columns: repeat(4,1fr); gap: 3mm; }
+  .cover .chip { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.22); border-radius: 2.5mm; padding: 3mm; }
+  .cover .chip b { display: block; font-size: 15pt; color: #fff; }
+  .cover .chip span { font-size: 7.6pt; color: #c9d8ea; }
+  .cover .foot { color: #9fb4cf; border-top-color: rgba(255,255,255,.2); }
+  .back { background: var(--navy); color: #fff; }
+</style>
+</head>
+<body>
+
+<!-- 1. 표지 ------------------------------------------------------------------------------- -->
+<section class="page cover">
+  <div class="pad">
+    <div class="eyebrow">SMART MINI FACTORY · 교육 · 실습용 통합 플랫폼</div>
+    <h1>공장을 통째로<br>브라우저 안에서 배운다</h1>
+    <p class="lead" style="max-width:150mm">ERP · MES · 3D 디지털트윈 · AI 예지보전을 하나로 연결한<br>
+      스마트 미니팩토리 통합 플랫폼. 하드웨어가 없어도 주문부터 출고까지<br>공장 전체 흐름이 그대로 돌아갑니다.</p>
+  </div>
+  <div class="hero"><img src="img/twin_factory.jpg" alt=""></div>
+  <div class="chips">
+    <div class="chip"><b>9개 화면</b><span>ERP · MES · 3D 라인 · 대시보드 · AI</span></div>
+    <div class="chip"><b>설비 1~4대</b><span>대수에 따라 자동 배치 · 배정</span></div>
+    <div class="chip"><b>5색 제품</b><span>생산계획 → 설비별 색 · 수량</span></div>
+    <div class="chip"><b>시뮬레이터</b><span>장비 없이도 전체 흐름 · AI 데이터</span></div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>제품 소개서</span></div>
+</section>
+
+<!-- 2. 한눈에 보기 ------------------------------------------------------------------------- -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">OVERVIEW</div>
+    <h2>수주에서 출고까지, 실제 기업처럼 움직이는 실습 공장</h2>
+    <p class="lead">고객 수주가 들어오면 ERP 가 생산계획과 생산오더를 세우고, MES 가 설비별 작업지시와 공정을 관리하며,
+      미니공장 설비(컨베이어 · 비전 · 델타 로봇 · UR3 · 적재함)가 실제로 제품을 만듭니다. 생산 실적은 다시 ERP 재고와
+      출고로 돌아가고, 설비 센서 데이터는 AI 예지보전의 학습 데이터가 됩니다.</p>
+    <div class="flow">
+      <div class="st">고객 수주<small>ERP 영업</small></div><div class="ar">›</div>
+      <div class="st">생산계획 · 설비 배정<small>ERP</small></div><div class="ar">›</div>
+      <div class="st">생산오더 · 자재 확인<small>ERP → MES</small></div><div class="ar">›</div>
+      <div class="st">작업지시 · 공정 · 검사<small>MES</small></div><div class="ar">›</div>
+      <div class="st">설비 생산<small>3D 트윈 · PLC</small></div><div class="ar">›</div>
+      <div class="st">입고 · 출고<small>ERP</small></div>
+    </div>
+    <div class="grid3" style="margin-bottom:6mm">
+      <div class="card"><div class="num">4<small>대</small></div><p>설비(작업대) 최대 4대. 대수를 바꾸면 3D 배치 · 계획 배정이 자동으로 맞춰집니다.</p></div>
+      <div class="card"><div class="num">5<small>색 제품</small></div><p>공작물 4개입 박스 완제품 5종. 색이 여러 개면 설비를 늘려 동시에 생산합니다.</p></div>
+      <div class="card"><div class="num">0<small>장비 필요</small></div><p>시뮬레이터가 PLC · 로봇 · 카메라 · 센서를 대신합니다. 고장도 가상으로 만들 수 있습니다.</p></div>
+    </div>
+    <h3>이런 분께 맞습니다</h3>
+    <div class="grid2" style="margin-bottom:5mm">
+      <ul class="check">
+        <li>스마트팩토리 · 생산관리 교과를 운영하는 대학 · 특성화고 · 직업훈련기관</li>
+        <li>ERP · MES 를 실제 흐름으로 체험시키고 싶은 기업 사내 교육</li>
+        <li>PLC · 로봇 · 비전 실습 장비와 상위 시스템을 함께 가르치려는 실습실</li>
+      </ul>
+      <ul class="check">
+        <li>예지보전 · AI 데이터 수집 → 학습 → 알람 흐름을 손으로 해 보고 싶은 연구실</li>
+        <li>장비 도입 전 공정 · 레이아웃을 먼저 검증하려는 팀(3D · CAD 도면 제공)</li>
+        <li>설치가 어려운 환경 — PC 한 대에서 run.bat 한 번으로 실행</li>
+      </ul>
+    </div>
+    <div class="frame"><div class="bar"><i></i><i></i><i></i><span>/site — 현장 2분할(대시보드 + 3D 공장 라인)</span></div>
+      <img src="img/site_split.jpg" style="height:78mm; object-position: 50% 30%" alt=""></div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>2</span></div>
+</section>
+
+<!-- 3. 미니공장 · 3D 디지털트윈 ---------------------------------------------------------------- -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">DIGITAL TWIN</div>
+    <h2>움직이는 3D 디지털트윈 — 미니공장이 화면 안에서 돌아갑니다</h2>
+    <p>무작위로 놓인 직사각형 공작물이 컨베이어로 들어오면 카메라가 위치 · 각도를 검출하고, 델타 로봇이 컨베이어를 따라가며
+      집어 포장박스에 4개씩 정렬합니다. 박스가 차면 UR3 가 2지 그리퍼로 트레이를 집어 적재함에 쌓고, 적재함이 차면 출고됩니다.
+      3D 장면은 PLC · 로봇 · 카메라 상태를 실시간으로 받아 그대로 보여 줍니다.</p>
+    <div class="flow">
+      <div class="st">공작물 공급<small>컨베이어</small></div><div class="ar">›</div>
+      <div class="st">비전 검출<small>x · y · θ</small></div><div class="ar">›</div>
+      <div class="st">트래킹 픽<small>델타 로봇</small></div><div class="ar">›</div>
+      <div class="st">4개 정렬 포장<small>박스</small></div><div class="ar">›</div>
+      <div class="st">적재함 적재<small>UR3 그리퍼</small></div><div class="ar">›</div>
+      <div class="st">출고<small>MES 실적</small></div>
+    </div>
+    <div class="grid2" style="margin-bottom:4mm">
+      <div><img class="shot" src="img/twin_delta.jpg" style="height:56mm" alt=""><div class="cap">델타 로봇 — 비전 검출 결과로 움직이는 공작물을 추적해 집기</div></div>
+      <div><img class="shot" src="img/twin_ur.jpg" style="height:56mm" alt=""><div class="cap">UR3 — 만재 박스를 그리퍼로 집어 적재함에 적층</div></div>
+    </div>
+    <div class="frame" style="margin-bottom:4mm"><div class="bar"><i></i><i></i><i></i><span>/line — 공장 라인(3D · PLC 상태 · 카메라 영상 · 센서 · 상위 명령)</span></div>
+      <img src="img/line_page.jpg" style="height:72mm; object-position: 50% 40%" alt=""></div>
+    <div class="grid3">
+      <div class="card"><h3>실제 장비 형태</h3><p>MPS 실습 작업대, 알루미늄 프로파일, UR3 공식 모델, 조작반 · 경광등 · HMI 까지 재현.</p></div>
+      <div class="card"><h3>카메라 A · B 영상</h3><p>검출 오버레이와 예지보전 카메라(벨트 사행 · 흡착 패드) 영상을 HMI 와 화면에 표시.</p></div>
+      <div class="card"><h3>안전한 조작</h3><p>기동 · 정지 · 리셋 · 비상정지는 확인 후 감사 기록. 3D 에서 로봇을 직접 움직이는 기능은 없습니다.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>3</span></div>
+</section>
+
+<!-- 4. ERP → MES ---------------------------------------------------------------------------- -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">ERP · MES</div>
+    <h2>실제 기업의 계층 구조 그대로 — ERP 가 계획하고 MES 가 실행합니다</h2>
+    <p>국제 표준(ISA-95)의 기업 계층처럼 ERP 는 무엇을 · 얼마나 · 언제까지와 자재를, MES 는 현장 실행을 맡습니다.
+      두 시스템은 생산오더와 실적 확인으로 주고받으며, 그 연결을 노드 그래프로 한눈에 볼 수 있습니다.</p>
+    <div class="lane erp"><div class="lt">ERP · 계획과 자재</div>
+      <div class="flow"><div class="st">기준정보 · 수주<small>파일 가져오기</small></div><div class="ar">›</div>
+        <div class="st">생산계획서<small>설비 몇 대 · 설비별 수량</small></div><div class="ar">›</div>
+        <div class="st">생산오더<small>BOM 자재 가용성 · 예약</small></div><div class="ar">›</div>
+        <div class="st">부족하면 구매<small>MRP · 발주 · 입고</small></div></div></div>
+    <div class="down">▼ 릴리스(생산오더 다운로드) &nbsp;&nbsp;&nbsp;&nbsp; ▲ 실적 확인(자재 출고 · 완제품 입고)</div>
+    <div class="lane mes"><div class="lt">MES · 현장 실행</div>
+      <div class="flow"><div class="st">작업지시<small>설비 · 순서 · 계획 시각</small></div><div class="ar">›</div>
+        <div class="st">공정 5단계<small>투입 · 비전 · 픽 · 적재 · 검사</small></div><div class="ar">›</div>
+        <div class="st">검사 LOT<small>적재함마다 합격 판정</small></div><div class="ar">›</div>
+        <div class="st">LOT 추적<small>공작물 → 박스 → 적재함</small></div></div></div>
+    <div class="grid2" style="margin:4mm 0">
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>ERP · 생산계획 · 설비 배정</span></div>
+        <img src="img/erp_plans.jpg" style="height:52mm; object-position: 60% 25%" alt=""></div></div>
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>MES · 생산오더 · 공정 진행</span></div>
+        <img src="img/mes_pro.jpg" style="height:52mm; object-position: 50% 18%" alt=""></div></div>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>예시 파일로 바로 시작</h3><p>품목 · BOM · 거래처 · 재고 · 수주(ERP), 작업장 · 라우팅 · 근무 · 검사(MES)를 검증 후 적용.</p></div>
+      <div class="card"><h3>자재 부족을 실제처럼</h3><p>재고가 모자라면 생산 시작을 막고 부족분을 보여 줍니다. 구매 발주 · 입고 후 다시 릴리스.</p></div>
+      <div class="card"><h3>디스패치 보드</h3><p>설비별 대기열을 끌어 놓아 순서 · 설비를 바꾸고, 계획대로 설비가 자동 기동 · 정지합니다.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>4</span></div>
+</section>
+
+<!-- 5. 대시보드 · 운영 --------------------------------------------------------------------------- -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">DASHBOARD</div>
+    <h2>결과만이 아니라 요구사항과 흐름까지 보이는 대시보드</h2>
+    <p>공장 · 설비별 OEE(가동률 · 성능 · 품질), 계획 대비 생산량, ERP 수주 잔량과 납기, MES 진행 현황을 한 화면에서 봅니다.
+      설비 가동 간트 차트는 시간에 따른 운전 · 정지 · 품목 전환 · 생산 완료를 띠로 보여 주고, 시간대별 · 설비별 생산량과
+      불량 파레토, 설비 건강도와 예지보전 알람이 함께 갱신됩니다.</p>
+    <div class="frame" style="margin-bottom:5mm"><div class="bar"><i></i><i></i><i></i><span>/dashboard — 대시보드</span></div>
+      <img src="img/dashboard.jpg" style="height:100mm; object-position: 50% 10%" alt=""></div>
+    <div class="grid2" style="margin-bottom:5mm">
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>ERP ↔ MES 연동 그래프</span></div>
+        <img src="img/erp_graph.jpg" style="height:42mm; object-position: 55% 18%" alt=""></div></div>
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/ops — 운영 2분할(ERP + MES)</span></div>
+        <img src="img/ops_split.jpg" style="height:42mm; object-position: 50% 20%" alt=""></div></div>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>화면 구성</h3><p>현장(대시보드 · 공장 라인)과 운영(ERP · MES)을 나누고 두 화면씩 2분할로 묶어 봅니다.</p></div>
+      <div class="card"><h3>실시간</h3><p>WebSocket 으로 설비 상태를 받아 갱신하고, 연결이 끊기면 화면에 바로 표시합니다.</p></div>
+      <div class="card"><h3>접근성</h3><p>상태는 색만이 아니라 아이콘 · 글자로 함께 표시하고, 다크 모드를 지원합니다.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>5</span></div>
+</section>
+
+<!-- 6. 제조 AI 의 중요성 -------------------------------------------------------------------------- -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">WHY MANUFACTURING AI</div>
+    <h2>제조 AI, 이제는 현장의 기본 역량입니다</h2>
+    <p class="lead">숙련 인력의 고령화와 인력 부족, 다품종 소량 생산, 돌발 고장으로 인한 비가동 —
+      오늘의 제조 현장이 마주한 과제는 사람의 경험만으로 풀기 어려워졌습니다. 설비와 공정에서 나오는 데이터를 AI 로 읽어
+      <b>고장 나기 전에 고치고, 불량이 나기 전에 잡고, 계획을 더 빨리 세우는 것</b> — 이것이 제조 AI 의 핵심이며,
+      스마트팩토리 인재에게 요구되는 기본 역량이 되고 있습니다.</p>
+    <h3 style="margin-top:5mm">제조 AI 가 바꾸는 네 가지</h3>
+    <div class="grid2" style="gap:4mm; margin-bottom:6mm">
+      <div class="card"><span class="tag b">설비</span><h3>예지보전</h3>
+        <p>고장 난 뒤 고치는 사후 보전, 주기마다 바꾸는 예방 보전에서 — 상태를 보고 필요할 때 정비하는 예지 보전으로.
+          돌발 정지와 불필요한 부품 교체를 함께 줄입니다.</p>
+        <p class="small muted" style="margin-top:1.5mm">이 플랫폼: 진동 · 전류 · 온도 → 이상 점수 → 알람 → 정비 오더</p></div>
+      <div class="card"><span class="tag g">품질</span><h3>비전 검사</h3>
+        <p>사람의 눈과 컨디션에 기대던 검사를 카메라와 알고리즘으로 — 모든 제품을 같은 기준으로 판정하고 기록합니다.</p>
+        <p class="small muted" style="margin-top:1.5mm">이 플랫폼: 카메라 공작물 검출(위치 · 각도) · 이상 크기 제외 · 검사 LOT</p></div>
+      <div class="card"><span class="tag o">계획</span><h3>생산계획 · 설비 배정</h3>
+        <p>수주 · 재고 · 설비 상황을 함께 고려한 계획 초안을 빠르게 만들고, 사람은 검토와 결정에 집중합니다.</p>
+        <p class="small muted" style="margin-top:1.5mm">이 플랫폼: 대화로 계획서 초안 · 설비 배정, 확정 · 시작은 사람</p></div>
+      <div class="card"><span class="tag">사람</span><h3>지식 전수</h3>
+        <p>숙련자의 판단을 데이터와 기록으로 남기고, 조회 · 분석은 AI 도우미가 거들어 신입도 빠르게 현장을 읽습니다.</p>
+        <p class="small muted" style="margin-top:1.5mm">이 플랫폼: ERP · MES AI 도우미 · AI 분석 기록과 메모</p></div>
+    </div>
+    <h3>그런데 AI 는 데이터 없이 시작할 수 없습니다</h3>
+    <p>현장에서 제조 AI 가 어려운 이유는 알고리즘보다 데이터입니다. 고장은 드물게 일어나 학습할 사례가 적고, 언제 무엇이
+      고장 났는지 라벨이 없으며, 속도 · 부하 같은 운전 조건이 함께 기록되지 않는 경우가 많습니다. 이 플랫폼은 그 전 과정을
+      처음부터 끝까지 직접 해 보도록 만들어졌습니다.</p>
+    <div class="flow">
+      <div class="st">수집<small>센서 · 비전 · PLC</small></div><div class="ar">›</div>
+      <div class="st">저장<small>시계열 DB</small></div><div class="ar">›</div>
+      <div class="st">특징<small>RMS · 첨도 · 대역</small></div><div class="ar">›</div>
+      <div class="st">라벨<small>고장 주입 이력</small></div><div class="ar">›</div>
+      <div class="st">학습 · 등록<small>모델 레지스트리</small></div><div class="ar">›</div>
+      <div class="st">추론 · 알람<small>이상 점수</small></div><div class="ar">›</div>
+      <div class="st">조치<small>MES 정비 오더</small></div>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>고장 데이터를 만든다</h3><p>가상 고장을 설비에 주입해, 현장에서는 구하기 어려운 라벨 있는 고장 데이터를 직접 만듭니다.</p></div>
+      <div class="card"><h3>전 과정을 손으로</h3><p>데이터 탐색 · 학습용 CSV 내보내기 · 자동 학습 · 알람 · 정비까지 한 흐름으로 이어집니다.</p></div>
+      <div class="card"><h3>책임 있는 AI</h3><p>AI 는 권고까지만. 설비 정지 · 감속은 PLC 와 사람이, 계획 확정 · 생산 시작은 사람이 결정합니다.</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>6</span></div>
+</section>
+
+<!-- 7. 예지보전 · AI ------------------------------------------------------------------------------ -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">PREDICTIVE MAINTENANCE · AI</div>
+    <h2>데이터가 쌓이고, AI 가 진단하고, 사람이 결정합니다</h2>
+    <p>진동 · 전류 · 온도 · 진공압 센서와 예지보전 카메라 데이터가 날짜 · 설비별로 모두 저장되고, 원시 → 특징 → 라벨 →
+      모델 → 추론 → 알람으로 이어지는 AI 학습용 DB 구조를 갖습니다. 정상 데이터가 모이면 모델이 스스로 학습하고, 이상이
+      이어지면 알람과 MES 정비 오더가 만들어집니다. AI 는 권고만 하며 정지 · 감속은 PLC 와 사람이 판단합니다.</p>
+    <div class="grid2" style="margin-bottom:4mm">
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/pdm — 날짜 × 설비 보전 현황</span></div>
+        <img src="img/pdm_overview.jpg" style="height:50mm; object-position: 50% 12%" alt=""></div></div>
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/pdm — AI 로 분석하기(기록 · 메모)</span></div>
+        <img src="img/pdm_ai.jpg" style="height:50mm; object-position: 45% 12%" alt=""></div></div>
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/ai-plan — AI 로 생산계획 구성하기</span></div>
+        <img src="img/ai_plan.jpg" style="height:50mm; object-position: 45% 14%" alt=""></div></div>
+      <div><div class="frame"><div class="bar"><i></i><i></i><i></i><span>/fault-sim — 가상 고장(블라인드)</span></div>
+        <img src="img/fault_sim.jpg" style="height:50mm; object-position: 50% 12%" alt=""></div></div>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>AI 생산계획</h3><p>“오늘 레드 20, 블루 15 만들자” — 대화로 계획서 초안과 설비 배정을 만들고, 확정 · 생산 시작은 사람이 누릅니다.</p></div>
+      <div class="card"><h3>ERP · MES 도우미</h3><p>수주 · 재고 · 작업지시 · 설비 상태를 조회해 답합니다. API 키 파일을 올리면 Claude 와 연결(암호화 보관).</p></div>
+      <div class="card"><h3>예측할 수 없는 고장</h3><p>설비만 고르면 유형 · 강도 · 시각을 무작위로 정해 숨깁니다. 데이터와 AI 로 찾아내는 실습.</p></div>
+    </div>
+    <p class="note" style="margin-top:3mm">AI 키가 없어도 규칙 기반으로 같은 기능이 동작합니다(외부 호출 없음).</p>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>7</span></div>
+</section>
+
+<!-- 8. 실장비 · 교육 · CAD ---------------------------------------------------------------------------- -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow">HARDWARE · EDUCATION</div>
+    <h2>시뮬레이터에서 실제 장비로 — 같은 화면, 같은 흐름</h2>
+    <p>장비 연결부는 어댑터로 분리되어 있어 설정 하나(HW_MODE)로 시뮬레이터와 실제 장비를 바꿉니다. PLC 디바이스 맵은 한 파일이
+      단일 기준이며, 래더 설계 명세 · ST 코드 · GX Works3 라벨 CSV 를 함께 제공합니다.</p>
+    <div class="grid2" style="margin-bottom:4mm">
+      <div>
+        <h3>연결 장비</h3>
+        <ul class="check">
+          <li>미쓰비시 MELSEC PLC — MC 프로토콜(3E) 어댑터, 디바이스 맵 · 래더 명세 · ST · 라벨 CSV</li>
+          <li>UR3 협동로봇 — RTDE 모니터링 · Dashboard 상위 명령(티칭은 팬던트에서)</li>
+          <li>소형 델타 로봇 — 컨베이어 트래킹 픽(제어기 어댑터 구조)</li>
+          <li>카메라 2종 — 공작물 검출(OpenCV) · 예지보전 비전</li>
+          <li>센서 — 진동 파형 · 전류 · 온도 · 압력 → 시계열 저장</li>
+        </ul>
+        <p class="note" style="margin-top:2mm">실장비 연결은 어댑터 · 시운전 · 안전 점검 문서까지 제공하며, 현장 시운전은 장비 사양 확정 후 진행합니다.</p>
+      </div>
+      <div>
+        <h3>안전 원칙</h3>
+        <ul class="check">
+          <li>비상정지 · 안전펜스 · 인터락은 하드웨어 안전 회로가 책임</li>
+          <li>웹에서 로봇을 직접 움직이는(조깅) 기능 없음 — 상위 명령만</li>
+          <li>모든 명령은 확인 단계와 감사 로그</li>
+          <li>AI 는 이상 점수 · 알람까지, 최종 판단은 PLC 와 사람</li>
+        </ul>
+      </div>
+    </div>
+    <h3>설비 도면(CAD) 자동 생성</h3>
+    <p class="small muted" style="margin-bottom:2mm">3D 디지털트윈에 그려진 형상을 그대로 STEP(3D 조립품) · DXF(외형도 · 배치도)로 내보냅니다. 레이아웃을 바꾸면 도면도 함께 바뀝니다.</p>
+    <img class="shot" src="img/cad_drawing.jpg" style="height:70mm; object-position: 50% 45%" alt="">
+    <h3 style="margin-top:4mm">실습 시나리오 예</h3>
+    <div class="grid3">
+      <div class="card"><p><b>① 수주 → 출고</b><br>예시 파일 가져오기 → 계획 · 배정 → 자재 부족 해결 → 생산 → 출고 · 재고 확인</p></div>
+      <div class="card"><p><b>② 설비 운영</b><br>설비 대수 · 색 배정 바꾸기, 디스패치 순서 조정, OEE · 간트 분석</p></div>
+      <div class="card"><p><b>③ 예지보전</b><br>블라인드 고장 → 데이터 탐색 · AI 분석 → 정비 오더 → 해소 확인</p></div>
+    </div>
+  </div>
+  <div class="foot"><span>스마트 미니팩토리 통합 플랫폼</span><span>8</span></div>
+</section>
+
+<!-- 9. 사양 · 설치 ------------------------------------------------------------------------------- -->
+<section class="page back">
+  <div class="pad">
+    <div class="eyebrow" style="color:#8fb8ff">SPECIFICATIONS</div>
+    <h2 style="color:#fff">기술 사양과 설치</h2>
+    <div style="background:#fff;border-radius:3mm;padding:4mm 5mm;margin-bottom:6mm">
+      <table class="spec">
+        <tr><th>화면</th><td>대시보드 · 공장 라인(3D) · 예지보전 · 가상 고장 · ERP · MES · AI 생산계획 · 현장/운영 2분할 (단독 실행 가능)</td></tr>
+        <tr><th>ERP</th><td>영업 · 수주, 생산계획서(예제 · 수주 · 파일), 설비 배정, 생산오더 · 자재 가용성, MRP · 구매, 재고, 출고, 기준정보 가져오기</td></tr>
+        <tr><th>MES</th><td>생산오더 수신 · 공정, 디스패치 보드, 작업지시, 실적, LOT 추적, 검사 LOT · 품질, 설비 · 알람, 정비</td></tr>
+        <tr><th>3D 디지털트윈</th><td>Three.js · React Three Fiber, 설비 1~4대 자동 배치, 내장 그래픽 PC 30fps 이상 목표, 저품질 모드</td></tr>
+        <tr><th>예지보전 · AI</th><td>센서 · 진동 파형 · 비전 → 특징 → IsolationForest 등 → 추론 · 알람 → 정비 오더, 학습용 CSV, Claude 연동(선택)</td></tr>
+        <tr><th>백엔드</th><td>Python FastAPI · SQLAlchemy · Alembic, WebSocket, MQTT, 이벤트 · 감사 로그</td></tr>
+        <tr><th>데이터</th><td>SQLite(단독 실행) 또는 PostgreSQL + TimescaleDB, 객체 저장 MinIO(선택)</td></tr>
+        <tr><th>장비 연결</th><td>MELSEC MC 3E · UR RTDE/Dashboard · 델타 어댑터 · OpenCV 카메라 (시뮬레이터와 같은 인터페이스)</td></tr>
+        <tr><th>도면</th><td>설비 1대 STEP 조립품 · DXF 외형도 · 배치도 · 부품 목록 자동 생성</td></tr>
+        <tr><th>품질</th><td>자동 테스트(주문 → 생산 → 출고 → ERP 반영 e2e 포함), 타입 검사 · 린트</td></tr>
+      </table>
+    </div>
+    <div class="grid2">
+      <div style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);border-radius:3mm;padding:5mm">
+        <h3 style="color:#fff">PC 한 대로 바로 실행</h3>
+        <p style="color:#d6e2f2">Windows 에서 <b>run.bat</b> 한 번 — Python · Node 가 없으면 자동으로 준비하고, 한 주소에서 화면과 서버가 함께
+          열립니다. 실습실 서버에서는 Docker Compose 로 전체 스택(DB · MQTT · 객체 저장)을 올릴 수 있습니다.</p>
+      </div>
+      <div style="background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);border-radius:3mm;padding:5mm">
+        <h3 style="color:#fff">도입 · 문의</h3>
+        <p style="color:#d6e2f2">기관명 · 담당자 · 연락처<br><span style="color:#9fb4cf">(배포 전 이 칸을 채워 주세요)</span></p>
+      </div>
+    </div>
+    <img src="img/twin_cell.jpg" style="width:100%;height:62mm;object-fit:cover;border-radius:3mm;margin-top:6mm;opacity:.95" alt="">
+  </div>
+  <div class="foot" style="color:#9fb4cf;border-top-color:rgba(255,255,255,.2)"><span>스마트 미니팩토리 통합 플랫폼</span><span>교육 · 실습 · 시뮬레이션</span></div>
+</section>
+</body>
+</html>

@@ -887,7 +887,11 @@ export default function LinePage() {
   const visible = usePageVisible();
   const frozen = useFlag('freeze');
   const cadMode = useFlag('cad');
-  const [mockCells, setMockCells] = useState(cadMode ? 1 : 2);
+  const [mockCells, setMockCells] = useState(() => {
+    if (cadMode) return 1;
+    const n = Number(new URLSearchParams(window.location.search).get('cells'));
+    return n >= 1 && n <= 4 ? Math.round(n) : 2; // ?cells=1~4 (목 모드 설비 대수)
+  });
 
   const cfgQuery = useQuery({
     queryKey: ['line-config'],
