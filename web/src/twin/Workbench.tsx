@@ -696,12 +696,24 @@ export function Workbench() {
   const zShelf = -h + 0.07 + 0.012;
   return (
     <group>
-      <Frame />
-      <MiniPC position={[x0 + 0.25, y0 + 0.4, zShelf]} />
-      <PlcPanel position={[(x0 + x1) / 2 + 0.22, y1 - PROFILE - 0.01, -h / 2 + 0.02]} />
-      <OperationPanel position={[x0 + 0.2, y0 + 0.12, 0]} />
-      <StackLight position={[x0 + 0.08, y1 - 0.1, 0]} />
-      <HmiMonitor position={[x1 - 0.2, y0 + 0.13, 0]} yaw={0.3} />
+      <group userData={{ cad: 'FRAME', cadName: '작업대' }}>
+        <Frame />
+      </group>
+      <group userData={{ cad: 'CABINET', cadName: '미니 PC' }}>
+        <MiniPC position={[x0 + 0.25, y0 + 0.4, zShelf]} />
+      </group>
+      <group userData={{ cad: 'CABINET', cadName: 'PLC 제어반' }}>
+        <PlcPanel position={[(x0 + x1) / 2 + 0.22, y1 - PROFILE - 0.01, -h / 2 + 0.02]} />
+      </group>
+      <group userData={{ cad: 'PANEL', cadName: '조작반' }}>
+        <OperationPanel position={[x0 + 0.2, y0 + 0.12, 0]} />
+      </group>
+      <group userData={{ cad: 'PANEL', cadName: '경광등' }}>
+        <StackLight position={[x0 + 0.08, y1 - 0.1, 0]} />
+      </group>
+      <group userData={{ cad: 'PANEL', cadName: 'HMI 모니터' }}>
+        <HmiMonitor position={[x1 - 0.2, y0 + 0.13, 0]} yaw={0.3} />
+      </group>
     </group>
   );
 }

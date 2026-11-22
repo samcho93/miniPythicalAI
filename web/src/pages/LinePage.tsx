@@ -885,7 +885,9 @@ export default function LinePage() {
   const low = useFlag('quality', 'low');
   const noWebgl = useFlag('nowebgl');
   const visible = usePageVisible();
-  const [mockCells, setMockCells] = useState(2);
+  const frozen = useFlag('freeze');
+  const cadMode = useFlag('cad');
+  const [mockCells, setMockCells] = useState(cadMode ? 1 : 2);
 
   const cfgQuery = useQuery({
     queryKey: ['line-config'],
@@ -898,7 +900,7 @@ export default function LinePage() {
     [cfgQuery.data],
   );
 
-  const feed = useFactorySnapshots(cfg, mock, mockCells);
+  const feed = useFactorySnapshots(cfg, mock, mockCells, frozen);
   const factory = feed.latest;
   const cellSnaps = useMemo(() => factory?.cells ?? [], [factory]);
   const count = factory?.cell_count ?? (mock ? mockCells : 1);

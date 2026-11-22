@@ -1,0 +1,6 @@
+# 설비 CAD 내보내기(scripts/export_cad.py) 전용 — 용량이 커서 기본 설치에서 뺐습니다.
+#   pip install -r requirements-cad.txt
+cadquery>=2.5
+ezdxf>=1.3
+fast-simplification>=0.1   # UR3 메시 단순화(STEP 크기)
+matplotlib>=3.8   # DXF 미리보기 PNG(--png)

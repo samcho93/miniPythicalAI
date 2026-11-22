@@ -26,6 +26,7 @@ import {
 } from './parts';
 import { Block, Ctx, Dyn, useTwin, w2t, type CameraMode, type PanelAction } from './sceneKit';
 import { toSceneState, type SceneState } from './sceneState';
+import { exportCell, type CadItem } from './cadExport';
 import { Workbench } from './Workbench';
 import type { LineConfig, LineSnapshot, PdmLevel, Vec3 } from './types';
 
@@ -113,6 +114,19 @@ function CellDriver({ buffersRef }: { buffersRef: RefObject<Record<number, Timed
     const hex = sceneRef.current?.productHex;
     if (hex && `#${pieceMat.color.getHexString()}` !== hex) pieceMat.color.set(hex);
   }, -1);
+  return null;
+}
+
+/** CAD 내보내기 진입점: window.__twinCad(설비 번호) → 형상 목록(scripts/export_cad.py 입력) */
+function CadExportHook() {
+  const scene = useThree((s) => s.scene);
+  useEffect(() => {
+    const w = window as unknown as { __twinCad?: (cell?: number) => CadItem[] };
+    w.__twinCad = (cell = 1) => exportCell(scene, cell);
+    return () => {
+      delete w.__twinCad;
+    };
+  }, [scene]);
   return null;
 }
 
@@ -272,6 +286,7 @@ function PackBox({ filled }: { filled: number }) {
           rotation={[0, 0, yaw]}
           castShadow
           material={pieceMat}
+          userData={{ cad: 'PRODUCT', cadName: '공작물' }}
         >
           <boxGeometry args={[wp.length, wp.width, wp.height]} />
         </mesh>
@@ -1498,30 +1513,58 @@ function CellScene(props: {
   const zones = useMemo(() => equipmentZones(cell.cfg), [cell.cfg]);
   const air = eqCode('AIR', cell.no);
   return (
-    <group position={cell.place.offset} rotation={[0, 0, cell.place.yaw]}>
+    <group
+      position={cell.place.offset}
+      rotation={[0, 0, cell.place.yaw]}
+      userData={{ cadCell: cell.no }}
+    >
       <Ctx.Provider value={ctx}>
         <CellDriver buffersRef={props.buffersRef} />
         <Workbench />
-        <Conveyor />
-        <Pieces />
-        <TargetRing />
-        <DeltaRobot />
-        <BoxFlow />
-        <UrRobot safety={cell.urSafety} />
-        <CrateArea />
-        <CameraMarkers selected={props.selected} />
-        <AirUnit selected={props.selected === air} />
-        {!low && <TeachPendant />}
-        {zones.map((z) => (
-          <EquipmentZone
-            key={z.code}
-            zone={z}
-            label={props.labels[z.code]}
-            selected={props.selected === z.code}
-            showLabel={!low && props.focused}
-            onSelect={props.onSelect}
-          />
-        ))}
+        <group userData={{ cad: 'CONVEYOR', cadName: '공급 컨베이어' }}>
+          <Conveyor />
+        </group>
+        <group userData={{ cad: 'PRODUCT', cadName: '공작물' }}>
+          <Pieces />
+        </group>
+        <group userData={{ cadSkip: true }}>
+          <TargetRing />
+        </group>
+        <group userData={{ cad: 'DELTA', cadName: '델타 로봇' }}>
+          <DeltaRobot />
+        </group>
+        <group userData={{ cad: 'BOXLINE', cadName: '박스 컨베이어' }}>
+          <BoxFlow />
+        </group>
+        <group userData={{ cad: 'UR', cadName: 'UR3' }}>
+          <UrRobot safety={cell.urSafety} />
+        </group>
+        <group userData={{ cad: 'CRATE', cadName: '적재함 · 출고' }}>
+          <CrateArea />
+        </group>
+        <group userData={{ cad: 'CAMERA', cadName: '카메라' }}>
+          <CameraMarkers selected={props.selected} />
+        </group>
+        <group userData={{ cad: 'PANEL', cadName: '공압 FRL' }}>
+          <AirUnit selected={props.selected === air} />
+        </group>
+        {!low && (
+          <group userData={{ cad: 'UR', cadName: '티치 팬던트' }}>
+            <TeachPendant />
+          </group>
+        )}
+        <group userData={{ cadSkip: true }}>
+          {zones.map((z) => (
+            <EquipmentZone
+              key={z.code}
+              zone={z}
+              label={props.labels[z.code]}
+              selected={props.selected === z.code}
+              showLabel={!low && props.focused}
+              onSelect={props.onSelect}
+            />
+          ))}
+        </group>
         <CellTag no={cell.no} focused={props.focused} />
       </Ctx.Provider>
     </group>
@@ -1607,6 +1650,7 @@ export function TwinScene(props: TwinSceneProps) {
       onPointerMissed={() => props.onSelect(null)}
     >
       <Stats />
+      <CadExportHook />
       {low && props.active && <Ticker fps={15} />}
       <CameraRig preset={view} token={props.presetToken} />
       <OrbitControls

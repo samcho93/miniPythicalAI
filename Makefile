@@ -3,7 +3,7 @@
 PY ?= python
 
 .PHONY: up down sim split migrate seed test e2e lint install migrate-local seed-local \
-        dev web-dev gen-data plc-csv perf
+        dev web-dev gen-data plc-csv perf cad
 
 up:            ## 전체 스택 기동 (헬스체크 통과까지 대기). 웹: http://localhost:8080
 	docker compose up -d --build --wait
@@ -29,6 +29,9 @@ test:          ## 단위·통합·e2e 테스트 (SQLite, Docker 불필요)
 
 e2e:           ## 시뮬레이터 기반 e2e (주문→생산→출고→ERP, 예지보전)
 	$(PY) -m pytest -m e2e tests/test_line_e2e.py tests/test_pdm_pipeline.py tests/test_order_to_shipment.py
+
+cad:           ## 설비 1대 CAD: 3D 트윈 형상 추출 → STEP · DXF(외형도 · 배치도) · 부품 CSV → docs/cad/ (requirements-cad.txt)
+	$(PY) scripts/export_cad.py --refresh --png
 
 lint:          ## ruff + mypy + eslint/prettier
 	$(PY) -m ruff check .

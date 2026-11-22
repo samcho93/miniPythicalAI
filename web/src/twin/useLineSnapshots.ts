@@ -25,7 +25,13 @@ const STALE_MS = 3000;
  * 공장 전체 스냅샷(WebSocket /api/line/ws?all=1, 또는 목 소스)을 받아 설비별 버퍼에 쌓습니다.
  * 끊기면 자동 재연결. 목 모드는 mockCells 대의 설비를 브라우저에서 모사합니다.
  */
-export function useFactorySnapshots(cfg: LineConfig, mock: boolean, mockCells = 2): FactoryFeed {
+export function useFactorySnapshots(
+  cfg: LineConfig,
+  mock: boolean,
+  mockCells = 2,
+  /** 목 모드에서 처음(대기) 상태로 멈춤 — CAD 내보내기 · 스크린샷용 */
+  frozen = false,
+): FactoryFeed {
   const buffersRef = useRef<Record<number, TimedSnapshot[]>>({});
   const lastRef = useRef<{ snap: FactorySnapshot; at: number } | null>(null);
   const [latest, setLatest] = useState<FactorySnapshot | null>(null);
@@ -54,7 +60,9 @@ export function useFactorySnapshots(cfg: LineConfig, mock: boolean, mockCells = 
     if (mock) {
       setStatus('mock');
       // 정적 데모: 데모 백엔드와 같은 공용 라인 1대(대시보드 · MES · ERP 숫자와 일치)
-      stop = DEMO ? startDemoSource(single) : startMockFactory(cfg, mockCells, onFactory);
+      stop = DEMO
+        ? startDemoSource(single)
+        : startMockFactory(cfg, mockCells, onFactory, 10, frozen);
     } else {
       let ws: WebSocket | null = null;
       let retry: ReturnType<typeof setTimeout> | undefined;
@@ -109,7 +117,7 @@ export function useFactorySnapshots(cfg: LineConfig, mock: boolean, mockCells = 
       clearInterval(timer);
       stop();
     };
-  }, [cfg, mock, mockCells]);
+  }, [cfg, mock, mockCells, frozen]);
 
   return { buffersRef, latest, status, lagMs };
 }

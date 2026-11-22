@@ -469,4 +469,7 @@ make lint                 # ruff, mypy, eslint
 - **예시 파일**(`docs/samples/`): `erp_master`(품목 · BOM · 거래처 · 실사 재고, 그린 공작물 일부러 부족), `erp_demand`(고객 수주 4건,
   `customer_po` 기준 1회), `mes_master`(작업장 20 · 라우팅 RT-BOX4 · 근무 달력 · 검사 계획). 검증(dry_run) → 적용 → 이력.
   MES 기준정보가 비면 시드가 예시로 채움. 근무 달력은 표시 · 가용 시간 참고(시뮬레이션은 근무 외에도 운전).
-
+- **설비 CAD 내보내기**(`make cad`, 선택 설치 `requirements-cad.txt`): 3D 트윈 장면을 그대로 추출
+  (`web/scripts/export-twin-geometry.mjs` → `window.__twinCad`, `/line?mock=1&freeze=1&cad=1` 대기 자세, 부품 그룹은
+  장면의 `userData.cad`, 병합 부품은 `geometry.userData.cadParts`) → `scripts/export_cad.py`: 기본 형상은 정확한 솔리드,
+  UR3 DAE 메시는 다면체(15 % 단순화) → STEP(679개) · DXF 외형도(HLR, 메시는 윤곽 · 꺾임만) · 배치도(`EQ_*`) → `docs/cad/`.

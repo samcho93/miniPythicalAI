@@ -13,6 +13,13 @@ interface Part {
   rot?: Vec3;
   color?: string; // 하나라도 있으면 정점 색으로 병합(재질 vertexColors)
 }
+/** 병합된 형상의 원래 기본 형상(CAD 내보내기에서 정확한 솔리드로 다시 만듦) */
+export interface CadSource {
+  type: string;
+  params: Record<string, unknown>;
+  matrix: number[];
+  color: string | null;
+}
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
@@ -22,10 +29,18 @@ const _p = new THREE.Vector3();
 /** 여러 기본 형상을 위치 · 회전 적용 후 하나로 합칩니다(재질 1개 = 그리기 1회). */
 export function mergeParts(parts: Part[]): THREE.BufferGeometry {
   const colored = parts.some((p) => p.color);
+  // CAD 내보내기용: 병합 전 원래 기본 형상(종류 · 치수 · 배치)을 기록해 둡니다(그리기에는 영향 없음).
+  const cadParts: CadSource[] = [];
   const list = parts.map((p) => {
     const g = p.geo;
     _e.set(...(p.rot ?? [0, 0, 0]));
     _m.compose(_p.set(...(p.pos ?? [0, 0, 0])), _q.setFromEuler(_e), _one);
+    cadParts.push({
+      type: g.type,
+      params: { ...(g as unknown as { parameters?: Record<string, unknown> }).parameters },
+      matrix: _m.toArray(),
+      color: p.color ?? null,
+    });
     g.applyMatrix4(_m);
     if (colored) {
       const c = new THREE.Color(p.color ?? '#ffffff');
@@ -39,6 +54,7 @@ export function mergeParts(parts: Part[]): THREE.BufferGeometry {
   const out = mergeGeometries(list, false);
   list.forEach((g) => g.dispose());
   if (!out) throw new Error('형상 병합 실패');
+  out.userData.cadParts = cadParts;
   return out;
 }
 
@@ -328,7 +344,15 @@ export function CardboardShell({ size }: { size: Vec3 }) {
       { geo: box(w, sy - 2 * w, sz), pos: [-sx / 2 + w / 2, 0, 0] },
     ]);
   });
-  return <mesh geometry={geo} material={cardboardMat()} castShadow receiveShadow />;
+  return (
+    <mesh
+      geometry={geo}
+      material={cardboardMat()}
+      castShadow
+      receiveShadow
+      userData={{ cad: 'PRODUCT', cadName: '포장박스' }}
+    />
+  );
 }
 
 /** 플라스틱 적재함: 슬롯 벽 4면 + 바닥 + 위 테두리 */

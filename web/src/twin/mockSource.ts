@@ -509,6 +509,8 @@ export function startMockFactory(
   count: number,
   onFactory: (snap: FactorySnapshot) => void,
   hz = 10,
+  /** true 면 처음(대기) 상태를 계속 보냄(시간이 흐르지 않음) */
+  frozen = false,
 ): () => void {
   const lines = Array.from(
     { length: count },
@@ -525,7 +527,7 @@ export function startMockFactory(
     });
   emit();
   const timer = setInterval(() => {
-    for (let i = 0; i < sub; i++) for (const l of lines) l.step(dt);
+    if (!frozen) for (let i = 0; i < sub; i++) for (const l of lines) l.step(dt);
     emit();
   }, 1000 / hz);
   return () => clearInterval(timer);
